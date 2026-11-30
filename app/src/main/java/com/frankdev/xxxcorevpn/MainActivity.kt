@@ -30,6 +30,12 @@ class MainActivity : Activity() {
     private var pendingExportContent: String? = null
     private var vpnButton: Button? = null
 
+    // CLIENT AUTHENTICATION
+    private var isAuthenticated = false
+
+    private lateinit var authUsernameInput: EditText
+    private lateinit var authPasswordInput: EditText
+    private lateinit var accountStatus: TextView
     private lateinit var subscriptionUrl: EditText
     private lateinit var udpServer: EditText
     private lateinit var udpUsername: EditText
