@@ -35,14 +35,17 @@ class LoginActivity : Activity() {
 
     private fun buildLoginScreen() {
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(28), dp(30), dp(28), dp(30))
-            setBackgroundColor(Color.rgb(12, 10, 35))
-        }
+    orientation = LinearLayout.VERTICAL
+    gravity = Gravity.CENTER
+    setPadding(dp(28), dp(30), dp(28), dp(30))
+    setBackgroundColor(Color.rgb(12, 10, 35))
+}
 
-        val scroll = ScrollView(this)
-        scroll.addView(root)
+val scroll = ScrollView(this).apply {
+    isFillViewport = true
+    setBackgroundColor(Color.rgb(12, 10, 35))
+}
+scroll.addView(root)
 
         val logo = TextView(this).apply {
             text = "XXX-CORE VPN"
