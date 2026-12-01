@@ -3,7 +3,10 @@ package com.frankdev.xxxcorevpn
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.net.VpnService
 import android.os.Bundle
@@ -30,6 +33,28 @@ class MainActivity : Activity() {
     private var pendingExportContent: String? = null
     private var vpnButton: Button? = null
 
+    // JOURNAUX THRONECORE
+    private lateinit var engineLogView: TextView
+    private val engineLogLines = mutableListOf<String>()
+    private var engineLogReceiverRegistered = false
+
+    private val engineLogReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != FrankVpnService.ACTION_ENGINE_LOG) return
+
+            val level = intent.getIntExtra(
+                FrankVpnService.EXTRA_LOG_LEVEL,
+                -1
+            )
+
+            val message = intent.getStringExtra(
+                FrankVpnService.EXTRA_LOG_MESSAGE
+            ) ?: return
+
+            appendEngineLog(level, message)
+        }
+    }
+
     // CLIENT AUTHENTICATION
     private var isAuthenticated = false
 
@@ -44,6 +69,67 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
 
     private var shouldRefreshTheme = false
+
+    // ENREGISTREMENT DU RECEPTEUR
+    override fun onStart() {
+        super.onStart()
+
+        val filter = IntentFilter(
+            FrankVpnService.ACTION_ENGINE_LOG
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(
+                engineLogReceiver,
+                filter,
+                Context.RECEIVER_NOT_EXPORTED
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(engineLogReceiver, filter)
+        }
+
+        engineLogReceiverRegistered = true
+    }
+
+    override fun onStop() {
+        if (engineLogReceiverRegistered) {
+            unregisterReceiver(engineLogReceiver)
+            engineLogReceiverRegistered = false
+        }
+
+        super.onStop()
+    }
+
+    // AJOUTER UN JOURNAL
+    private fun appendEngineLog(level: Int, message: String) {
+        runOnUiThread {
+            if (!::engineLogView.isInitialized) {
+                return@runOnUiThread
+            }
+
+            val line = "[NIVEAU $level] $message"
+
+            engineLogLines.add(line)
+
+            while (engineLogLines.size > 100) {
+                engineLogLines.removeAt(0)
+            }
+
+            engineLogView.text =
+                engineLogLines.joinToString("\n")
+        }
+    }
+
+    // EFFACER LES JOURNAUX
+    private fun clearEngineLogs() {
+        engineLogLines.clear()
+
+        if (::engineLogView.isInitialized) {
+            engineLogView.text =
+                "En attente des événements ThroneCore..."
+        }
+    }
 
     override fun onResume() {
         super.onResume()
@@ -83,7 +169,10 @@ class MainActivity : Activity() {
         }
 
         // THEMES
-        val selectedTheme = themePrefs.getInt("selected_theme", 1)
+        val selectedTheme = themePrefs.getInt(
+            "selected_theme",
+            1
+        )
 
         val backgroundColor: Int
         val accentColor: Int
@@ -170,7 +259,10 @@ class MainActivity : Activity() {
         // THEME SETTINGS
         val themeSettingsButton = Button(this).apply {
             text = "Theme Settings"
-            styleDrawerButton(this, android.R.drawable.ic_menu_preferences)
+            styleDrawerButton(
+                this,
+                android.R.drawable.ic_menu_preferences
+            )
 
             setOnClickListener {
                 startActivity(
@@ -187,7 +279,10 @@ class MainActivity : Activity() {
         // APP SETTINGS
         val appSettingsButton = Button(this).apply {
             text = "App Settings"
-            styleDrawerButton(this, android.R.drawable.ic_menu_manage)
+            styleDrawerButton(
+                this,
+                android.R.drawable.ic_menu_manage
+            )
 
             setOnClickListener {
                 startActivity(
@@ -296,12 +391,55 @@ class MainActivity : Activity() {
             setTextColor(textColor)
         }
 
+        // JOURNAUX THRONECORE
+        val engineLogTitle = TextView(this).apply {
+            text = "JOURNAUX DU MOTEUR VPN"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(accentColor)
+            setPadding(0, 20, 0, 10)
+        }
+
+        engineLogView = TextView(this).apply {
+            text = "En attente des événements ThroneCore..."
+            textSize = 12f
+            gravity = Gravity.START
+            setTextColor(textColor)
+            setPadding(12, 12, 12, 12)
+            setTextIsSelectable(true)
+        }
+
+        val engineLogScroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(
+                android.graphics.Color.rgb(10, 10, 16)
+            )
+
+            addView(
+                engineLogView,
+                ScrollView.LayoutParams(
+                    ScrollView.LayoutParams.MATCH_PARENT,
+                    ScrollView.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        val clearLogsButton = Button(this).apply {
+            text = "EFFACER LES JOURNAUX"
+
+            setOnClickListener {
+                clearEngineLogs()
+            }
+        }
+
         // CONNECT / DISCONNECT BUTTON
         val connectButton = Button(this).apply {
             text = "CONNECTER"
 
             setOnClickListener {
                 if (text.toString() == "DÉCONNECTER") {
+
+                    clearEngineLogs()
 
                     val stopIntent = Intent(
                         this@MainActivity,
@@ -462,6 +600,18 @@ class MainActivity : Activity() {
         layout.addView(menuButton)
         layout.addView(title)
         layout.addView(status)
+
+        layout.addView(engineLogTitle)
+
+        layout.addView(
+            engineLogScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (180 * resources.displayMetrics.density).toInt()
+            )
+        )
+
+        layout.addView(clearLogsButton)
         layout.addView(connectButton)
         layout.addView(settingsButton)
         layout.addView(subscriptionUrl)
@@ -921,6 +1071,8 @@ class MainActivity : Activity() {
 
         try {
             JSONObject(outboundJson)
+
+            clearEngineLogs()
 
             val serviceIntent = Intent(
                 this,
