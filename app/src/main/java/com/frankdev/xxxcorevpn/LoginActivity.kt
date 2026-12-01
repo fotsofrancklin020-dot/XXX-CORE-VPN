@@ -3,6 +3,8 @@ package com.frankdev.xxxcorevpn
 
 import android.app.Activity
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -10,42 +12,190 @@ import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
+import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.ProgressBar
+import android.animation.ObjectAnimator
 import java.util.concurrent.Executors
 
 class LoginActivity : Activity() {
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val bootHandler = Handler(Looper.getMainLooper())
+
+    private var bootAnimator: ObjectAnimator? = null
 
     private lateinit var usernameInput: EditText
     private lateinit var passwordInput: EditText
     private lateinit var loginButton: Button
     private lateinit var statusText: TextView
 
+    private val bootRunnable = Runnable {
+        if (!isFinishing && !isDestroyed) {
+            buildLoginScreen()
+            checkExistingSession()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        buildLoginScreen()
-        checkExistingSession()
+        window.statusBarColor = Color.rgb(5, 5, 22)
+        window.navigationBarColor = Color.rgb(5, 5, 22)
+
+        showBootScreen()
+        bootHandler.postDelayed(bootRunnable, 2400L)
     }
 
-    private fun buildLoginScreen() {
-        val root = LinearLayout(this).apply {
-    orientation = LinearLayout.VERTICAL
-    gravity = Gravity.CENTER
-    setPadding(dp(28), dp(30), dp(28), dp(30))
-    setBackgroundColor(Color.rgb(12, 10, 35))
-}
+    // ==============================
+    // ULTRA CYBER BOOT SCREEN
+    // ==============================
 
-val scroll = ScrollView(this).apply {
-    isFillViewport = true
-    setBackgroundColor(Color.rgb(12, 10, 35))
-}
-scroll.addView(root)
+    private fun showBootScreen() {
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(30), dp(24), dp(30))
+
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.rgb(4, 5, 25),
+                    Color.rgb(18, 8, 55),
+                    Color.rgb(5, 8, 30)
+                )
+            )
+        }
+
+        val symbol = TextView(this).apply {
+            text = "X"
+            textSize = 82f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(0, 220, 255))
+            setShadowLayer(
+                dp(24).toFloat(),
+                0f,
+                0f,
+                Color.MAGENTA
+            )
+        }
+
+        val logo = TextView(this).apply {
+            text = "XXX-CORE VPN"
+            textSize = 29f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setShadowLayer(
+                dp(14).toFloat(),
+                0f,
+                0f,
+                Color.rgb(0, 170, 255)
+            )
+        }
+
+        val subtitle = TextView(this).apply {
+            text = "ULTRA CYBER SECURITY"
+            textSize = 12f
+            letterSpacing = 0.18f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(210, 130, 255))
+        }
+
+        val description = TextView(this).apply {
+            text = "PLUS RAPIDE • PLUS SÉCURISÉ"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.LTGRAY)
+        }
+
+        val progress = ProgressBar(
+            this,
+            null,
+            android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            isIndeterminate = true
+            indeterminateTintList =
+                android.content.res.ColorStateList.valueOf(
+                    Color.rgb(0, 210, 255)
+                )
+
+            layoutParams = LinearLayout.LayoutParams(
+                dp(190),
+                dp(5)
+            ).apply {
+                topMargin = dp(30)
+                bottomMargin = dp(18)
+            }
+        }
+
+        val loading = TextView(this).apply {
+            text = "INITIALISATION DU SYSTÈME..."
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(180, 170, 255))
+        }
+
+        val brand = TextView(this).apply {
+            text = "FRANKDEV BUILD"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(255, 90, 220))
+        }
+
+        root.addView(symbol, params(0, 110))
+        root.addView(logo, params(0, 55))
+        root.addView(subtitle, params(0, 35))
+        root.addView(space(18))
+        root.addView(description, params(0, 30))
+        root.addView(progress)
+        root.addView(loading, params(0, 30))
+        root.addView(space(45))
+        root.addView(brand, params(0, 35))
+
+        setContentView(root)
+
+        bootAnimator = ObjectAnimator.ofFloat(
+            symbol,
+            View.ALPHA,
+            0.55f,
+            1f
+        ).apply {
+            duration = 850L
+            repeatCount = ObjectAnimator.INFINITE
+            repeatMode = ObjectAnimator.REVERSE
+            interpolator = LinearInterpolator()
+            start()
+        }
+    }
+
+    // ==============================
+    // LOGIN SCREEN
+    // ==============================
+
+    private fun buildLoginScreen() {
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(30), dp(28), dp(30))
+            setBackgroundColor(Color.rgb(12, 10, 35))
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.rgb(12, 10, 35))
+        }
+
+        scroll.addView(root)
 
         val logo = TextView(this).apply {
             text = "XXX-CORE VPN"
@@ -134,7 +284,12 @@ scroll.addView(root)
         }
     }
 
+    // ==============================
+    // CLIENT AUTHENTICATION
+    // ==============================
+
     private fun performLogin() {
+
         val username = usernameInput.text.toString().trim()
         val password = passwordInput.text.toString()
 
@@ -157,7 +312,9 @@ scroll.addView(root)
                 runOnUiThread {
                     openMainActivity()
                 }
+
             } catch (error: Exception) {
+
                 runOnUiThread {
                     statusText.text =
                         error.message ?: "Échec de connexion."
@@ -168,6 +325,7 @@ scroll.addView(root)
     }
 
     private fun checkExistingSession() {
+
         if (!ClientAuthManager.hasStoredToken(this)) return
 
         loginButton.isEnabled = false
@@ -188,7 +346,9 @@ scroll.addView(root)
                         loginButton.isEnabled = true
                     }
                 }
+
             } catch (error: Exception) {
+
                 runOnUiThread {
                     statusText.text =
                         error.message ?: "Vérification impossible."
@@ -202,6 +362,10 @@ scroll.addView(root)
         startActivity(Intent(this, MainActivity::class.java))
         finish()
     }
+
+    // ==============================
+    // UI HELPERS
+    // ==============================
 
     private fun roundedBackground(
         color: Int,
@@ -218,7 +382,9 @@ scroll.addView(root)
         height: Int
     ): LinearLayout.LayoutParams {
         return LinearLayout.LayoutParams(
-            if (width == 0) LinearLayout.LayoutParams.MATCH_PARENT else dp(width),
+            if (width == 0)
+                LinearLayout.LayoutParams.MATCH_PARENT
+            else dp(width),
             dp(height)
         )
     }
@@ -233,10 +399,14 @@ scroll.addView(root)
     }
 
     private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
+        return (
+            value * resources.displayMetrics.density
+        ).toInt()
     }
 
     override fun onDestroy() {
+        bootHandler.removeCallbacks(bootRunnable)
+        bootAnimator?.cancel()
         executor.shutdownNow()
         super.onDestroy()
     }
