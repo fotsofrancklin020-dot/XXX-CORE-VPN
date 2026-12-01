@@ -22,6 +22,7 @@ import io.throneproj.mobile.Mobile
 import io.throneproj.mobile.SetupOptions
 import io.throneproj.mobile.StartOptions
 import io.throneproj.mobile.Instance
+import io.throneproj.mobile.LogSink
 import io.throneproj.mobile.RoutePrefix
 import io.throneproj.mobile.RoutePrefixIterator
 import io.throneproj.mobile.StringIterator
@@ -34,6 +35,11 @@ class FrankVpnService : VpnService() {
         const val ACTION_DISCONNECT = "com.frankdev.xxxcorevpn.DISCONNECT"
         const val EXTRA_OUTBOUND_JSON = "outbound_json"
 
+        const val ACTION_ENGINE_LOG =
+            "com.frankdev.xxxcorevpn.ENGINE_LOG"
+        const val EXTRA_LOG_LEVEL = "log_level"
+        const val EXTRA_LOG_MESSAGE = "log_message"
+
         private const val CHANNEL_ID = "xxxcore_vpn_channel"
         private const val NOTIFICATION_ID = 1001
         private const val TAG = "XXXCORE-VPN"
@@ -44,6 +50,11 @@ class FrankVpnService : VpnService() {
     private var connection: ParcelFileDescriptor? = null
     private var instance: Instance? = null
     private var starting = false
+
+    @Volatile
+    private var activeLogSession = 0L
+
+    private var logSessionCounter = 0L
 
     override fun onBind(intent: Intent?): IBinder? {
         return super.onBind(intent)
@@ -139,10 +150,12 @@ class FrankVpnService : VpnService() {
                 workingPath = throneWorkingDir!!.absolutePath
                 tempPath = throneTempDir!!.absolutePath
                 logMaxLines = 300
-                debug = true
+                debug = false
             }
 
             Mobile.setup(setup)
+
+            installEngineLogSink()
 
             Log.i(TAG, "Étape 3 terminée")
 
@@ -200,6 +213,70 @@ class FrankVpnService : VpnService() {
         }
     }
 
+    /**
+     * Connecte les journaux réels de ThroneCore
+     * à l'application XXX-CORE VPN.
+     */
+    private fun installEngineLogSink() {
+
+        val session = ++logSessionCounter
+        activeLogSession = session
+
+        Mobile.setLogSink(object : LogSink {
+
+            override fun write(level: Int, message: String) {
+
+                // Ignore les événements provenant d'une ancienne session.
+                if (activeLogSession != session) return
+
+                val safeMessage = sanitizeEngineLog(message)
+
+                if (safeMessage.isBlank()) return
+
+                val intent = Intent(ACTION_ENGINE_LOG).apply {
+                    setPackage(packageName)
+                    putExtra(EXTRA_LOG_LEVEL, level)
+                    putExtra(EXTRA_LOG_MESSAGE, safeMessage)
+                }
+
+                sendBroadcast(intent)
+            }
+        })
+
+        Log.i(TAG, "Collecteur de journaux ThroneCore activé")
+    }
+
+    /**
+     * Masque les données sensibles avant transmission
+     * des événements vers l'interface de l'application.
+     */
+    private fun sanitizeEngineLog(raw: String): String {
+
+        val line = raw.trim()
+
+        if (line.isEmpty()) return ""
+
+        val sensitivePattern = Regex(
+            """(?i)(uuid|password|passwd|token|secret|private[_-]?key|authorization|\busername\b)"""
+        )
+
+        if (
+            sensitivePattern.containsMatchIn(line) ||
+            (line.startsWith("{") && line.contains(":"))
+        ) {
+            return "Détail technique masqué pour protéger la configuration"
+        }
+
+        val withoutUuid = line.replace(
+            Regex(
+                """(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"""
+            ),
+            "[identifiant masqué]"
+        )
+
+        return withoutUuid.take(240)
+    }
+
     private fun buildCoreConfig(outboundJson: String): String {
 
         Log.i(TAG, "Analyse de la configuration proxy")
@@ -255,7 +332,7 @@ class FrankVpnService : VpnService() {
         }
 
         return JSONObject().apply {
-            put("log", JSONObject().put("level", "debug"))
+            put("log", JSONObject().put("level", "info"))
             put("dns", dns)
             put("inbounds", JSONArray().put(tun))
             put("outbounds", JSONArray().apply {
@@ -269,6 +346,15 @@ class FrankVpnService : VpnService() {
     private fun stopTunnel() {
 
         Log.i(TAG, "Arrêt du tunnel VPN")
+
+        // Invalide immédiatement les journaux de cette session.
+        activeLogSession = 0L
+
+        try {
+            Mobile.setLogSink(null)
+        } catch (e: Throwable) {
+            Log.w(TAG, "Impossible de désactiver le collecteur de journaux", e)
+        }
 
         try {
             instance?.close()
@@ -317,11 +403,7 @@ class FrankVpnService : VpnService() {
 
         val notification = createNotification(message)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForeground(NOTIFICATION_ID, notification)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        startForeground(NOTIFICATION_ID, notification)
 
         Log.i(TAG, "Notification : $message")
     }
