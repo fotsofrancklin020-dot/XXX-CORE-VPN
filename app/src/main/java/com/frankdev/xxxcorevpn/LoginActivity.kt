@@ -122,7 +122,7 @@ class LoginActivity : Activity() {
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
             inputType = type
-            singleLine = true
+            setSingleLine(true)
             setPadding(dp(16), 0, dp(16), 0)
             background = roundedBackground(
                 Color.rgb(35, 30, 65),
