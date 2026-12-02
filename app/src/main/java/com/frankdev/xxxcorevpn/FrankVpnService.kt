@@ -192,6 +192,9 @@ class FrankVpnService : VpnService() {
 
                 instance = engine
 
+                // Démarrage automatique de la présence client.
+                ClientPresenceHeartbeat.start(this)
+
                 showForegroundNotification("Moteur VPN démarré")
 
             } catch (e: Throwable) {
@@ -226,7 +229,6 @@ class FrankVpnService : VpnService() {
 
             override fun write(level: Int, message: String) {
 
-                // Ignore les événements provenant d'une ancienne session.
                 if (activeLogSession != session) return
 
                 val safeMessage = sanitizeEngineLog(message)
@@ -345,9 +347,11 @@ class FrankVpnService : VpnService() {
 
     private fun stopTunnel() {
 
+        // Arrêt automatique de la présence à la déconnexion.
+        ClientPresenceHeartbeat.stop()
+
         Log.i(TAG, "Arrêt du tunnel VPN")
 
-        // Invalide immédiatement les journaux de cette session.
         activeLogSession = 0L
 
         try {
