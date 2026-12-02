@@ -22,6 +22,12 @@ data class AdminClient(
     val createdAt: Long
 )
 
+data class AdminRegistrationRequest(
+    val id: String,
+    val username: String,
+    val createdAt: Long
+)
+
 object AdminAuthManager {
 
     private const val BASE_URL =
@@ -35,9 +41,7 @@ object AdminAuthManager {
     private const val CONNECT_TIMEOUT = 15000
     private const val READ_TIMEOUT = 15000
 
-    // ==============================
     // ADMIN LOGIN
-    // ==============================
 
     fun login(context: Context, adminSecret: String) {
         require(adminSecret.isNotBlank()) {
@@ -49,18 +53,14 @@ object AdminAuthManager {
         }
 
         val response = request(
-            path = "/admin/login",
-            method = "POST",
-            body = body,
-            token = null
+            "/admin/login", "POST", body, null
         )
 
         val token = response.optString("token")
-        val tokenType = response.optString("token_type")
 
         if (
             response.optString("status") != "authenticated" ||
-            tokenType != "Bearer" ||
+            response.optString("token_type") != "Bearer" ||
             !token.matches(Regex("[a-f0-9]{64}"))
         ) {
             throw IllegalStateException(
@@ -71,23 +71,19 @@ object AdminAuthManager {
         saveToken(context, token)
     }
 
-    // ==============================
-    // VERIFY ADMIN SESSION
-    // ==============================
+    // VERIFY SESSION
 
     fun verifySession(context: Context): Boolean {
         val token = loadToken(context) ?: return false
 
         return try {
             val response = request(
-                path = "/admin/me",
-                method = "GET",
-                body = null,
-                token = token
+                "/admin/me", "GET", null, token
             )
 
             response.optString("status") == "authenticated" &&
                 response.optString("role") == "admin"
+
         } catch (error: AdminAuthException) {
             if (error.httpCode == 401 || error.httpCode == 403) {
                 clearToken(context)
@@ -100,21 +96,13 @@ object AdminAuthManager {
         return loadToken(context) != null
     }
 
-    // ==============================
     // CLIENT LIST
-    // ==============================
 
     fun getClients(context: Context): List<AdminClient> {
-        val token = loadToken(context)
-            ?: throw IllegalStateException(
-                "Session administrateur absente."
-            )
+        val token = requireToken(context)
 
         val response = request(
-            path = "/admin/clients",
-            method = "GET",
-            body = null,
-            token = token
+            "/admin/clients", "GET", null, token
         )
 
         val array = response.optJSONArray("clients")
@@ -138,29 +126,93 @@ object AdminAuthManager {
         return clients
     }
 
-    // ==============================
     // ONLINE CLIENTS
-    // ==============================
 
     fun getOnlineCount(context: Context): Int {
-        val token = loadToken(context)
-            ?: throw IllegalStateException(
-                "Session administrateur absente."
-            )
-
         val response = request(
-            path = "/admin/clients/online",
-            method = "GET",
-            body = null,
-            token = token
+            "/admin/clients/online",
+            "GET",
+            null,
+            requireToken(context)
         )
 
         return response.optInt("online_count", 0)
     }
 
-    // ==============================
+    // REGISTRATION REQUESTS
+
+    fun getRegistrationRequests(
+        context: Context
+    ): List<AdminRegistrationRequest> {
+
+        val response = request(
+            "/admin/registration-requests",
+            "GET",
+            null,
+            requireToken(context)
+        )
+
+        val array = response.optJSONArray("requests")
+            ?: JSONArray()
+
+        val requests = mutableListOf<AdminRegistrationRequest>()
+
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+
+            requests.add(
+                AdminRegistrationRequest(
+                    id = item.optString("id"),
+                    username = item.optString("username"),
+                    createdAt = item.optLong("created_at")
+                )
+            )
+        }
+
+        return requests
+    }
+
+    // APPROVE REGISTRATION
+
+    fun approveRegistration(
+        context: Context,
+        requestId: String
+    ) {
+        validateRequestId(requestId)
+
+        request(
+            "/admin/registration-requests/$requestId/approve",
+            "POST",
+            JSONObject(),
+            requireToken(context)
+        )
+    }
+
+    // REJECT REGISTRATION
+
+    fun rejectRegistration(
+        context: Context,
+        requestId: String
+    ) {
+        validateRequestId(requestId)
+
+        request(
+            "/admin/registration-requests/$requestId/reject",
+            "POST",
+            JSONObject(),
+            requireToken(context)
+        )
+    }
+
+    private fun validateRequestId(requestId: String) {
+        require(requestId.matches(
+            Regex("[a-fA-F0-9-]{36}")
+        )) {
+            "Identifiant de demande invalide."
+        }
+    }
+
     // ADMIN LOGOUT
-    // ==============================
 
     fun logout(context: Context) {
         val token = loadToken(context)
@@ -172,19 +224,24 @@ object AdminAuthManager {
 
         try {
             request(
-                path = "/admin/logout",
-                method = "POST",
-                body = JSONObject(),
-                token = token
+                "/admin/logout",
+                "POST",
+                JSONObject(),
+                token
             )
         } finally {
             clearToken(context)
         }
     }
 
-    // ==============================
+    private fun requireToken(context: Context): String {
+        return loadToken(context)
+            ?: throw IllegalStateException(
+                "Session administrateur absente."
+            )
+    }
+
     // HTTP REQUEST
-    // ==============================
 
     private fun request(
         path: String,
@@ -203,14 +260,12 @@ object AdminAuthManager {
             connection.readTimeout = READ_TIMEOUT
 
             connection.setRequestProperty(
-                "Accept",
-                "application/json"
+                "Accept", "application/json"
             )
 
             if (body != null) {
                 connection.setRequestProperty(
-                    "Content-Type",
-                    "application/json"
+                    "Content-Type", "application/json"
                 )
                 connection.doOutput = true
 
@@ -223,8 +278,7 @@ object AdminAuthManager {
 
             if (!token.isNullOrBlank()) {
                 connection.setRequestProperty(
-                    "Authorization",
-                    "Bearer $token"
+                    "Authorization", "Bearer $token"
                 )
             }
 
@@ -261,8 +315,7 @@ object AdminAuthManager {
                     }
 
                 throw AdminAuthException(
-                    statusCode,
-                    message
+                    statusCode, message
                 )
             }
 
@@ -273,9 +326,7 @@ object AdminAuthManager {
         }
     }
 
-    // ==============================
     // ENCRYPTED TOKEN STORAGE
-    // ==============================
 
     private fun saveToken(
         context: Context,
@@ -301,46 +352,37 @@ object AdminAuthManager {
             .putString(
                 TOKEN_CIPHER,
                 Base64.encodeToString(
-                    encrypted,
-                    Base64.NO_WRAP
+                    encrypted, Base64.NO_WRAP
                 )
             )
             .putString(
                 TOKEN_IV,
                 Base64.encodeToString(
-                    cipher.iv,
-                    Base64.NO_WRAP
+                    cipher.iv, Base64.NO_WRAP
                 )
             )
             .apply()
     }
 
-    private fun loadToken(
-        context: Context
-    ): String? {
-
+    private fun loadToken(context: Context): String? {
         val prefs = context.getSharedPreferences(
             PREFS_NAME,
             Context.MODE_PRIVATE
         )
 
         val encryptedText =
-            prefs.getString(TOKEN_CIPHER, null)
-                ?: return null
+            prefs.getString(TOKEN_CIPHER, null) ?: return null
 
         val ivText =
-            prefs.getString(TOKEN_IV, null)
-                ?: return null
+            prefs.getString(TOKEN_IV, null) ?: return null
 
         return try {
             val encrypted = Base64.decode(
-                encryptedText,
-                Base64.NO_WRAP
+                encryptedText, Base64.NO_WRAP
             )
 
             val iv = Base64.decode(
-                ivText,
-                Base64.NO_WRAP
+                ivText, Base64.NO_WRAP
             )
 
             val cipher = Cipher.getInstance(
@@ -382,8 +424,7 @@ object AdminAuthManager {
         keyStore.load(null)
 
         val existing = keyStore.getKey(
-            KEY_ALIAS,
-            null
+            KEY_ALIAS, null
         ) as? SecretKey
 
         if (existing != null) return existing
