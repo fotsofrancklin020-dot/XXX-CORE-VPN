@@ -28,25 +28,24 @@ class AdminActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var clientsCountText: TextView
     private lateinit var onlineCountText: TextView
+    private lateinit var pendingCountText: TextView
     private lateinit var refreshButton: Button
+    private lateinit var requestsContainer: LinearLayout
+    private lateinit var clientsContainer: LinearLayout
 
     private val backgroundColor = Color.rgb(12, 10, 35)
     private val accentColor = Color.rgb(0, 210, 255)
     private val purpleColor = Color.rgb(115, 65, 220)
+    private val greenColor = Color.rgb(35, 155, 105)
+    private val redColor = Color.rgb(170, 45, 75)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         buildDashboard()
         verifyAdminSession()
     }
 
-    // ==============================
-    // ADMIN DASHBOARD
-    // ==============================
-
     private fun buildDashboard() {
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(backgroundColor)
@@ -85,7 +84,6 @@ class AdminActivity : Activity() {
         header.addView(logo, params(0, 48))
         header.addView(subtitle, params(0, 30))
         header.addView(adminTitle, params(0, 45))
-
         root.addView(header)
 
         val scroll = ScrollView(this).apply {
@@ -103,48 +101,34 @@ class AdminActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(Color.LTGRAY)
         }
-
         contentLayout.addView(statusText, params(0, 42))
 
-        // STATISTICS
+        // STATISTIQUES
 
-        val statisticsTitle = sectionTitle("STATISTIQUES")
+        contentLayout.addView(sectionTitle("STATISTIQUES"))
 
-        contentLayout.addView(statisticsTitle)
-
-        clientsCountText = TextView(this).apply {
-            text = "Clients enregistrés : --"
-            textSize = 17f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = roundedBackground(
-                Color.rgb(32, 27, 65),
-                14
-            )
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-        }
-
+        clientsCountText = statisticCard(
+            "Clients enregistrés : --",
+            Color.WHITE
+        )
         contentLayout.addView(clientsCountText, params(0, 65))
-        contentLayout.addView(space(12))
+        contentLayout.addView(space(10))
 
-        onlineCountText = TextView(this).apply {
-            text = "Clients connectés : --"
-            textSize = 17f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(accentColor)
-            gravity = Gravity.CENTER
-            background = roundedBackground(
-                Color.rgb(20, 38, 65),
-                14
-            )
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-        }
-
+        onlineCountText = statisticCard(
+            "Clients connectés : --",
+            accentColor
+        )
         contentLayout.addView(onlineCountText, params(0, 65))
+        contentLayout.addView(space(10))
+
+        pendingCountText = statisticCard(
+            "Demandes en attente : --",
+            Color.rgb(255, 190, 70)
+        )
+        contentLayout.addView(pendingCountText, params(0, 65))
         contentLayout.addView(space(22))
 
-        // ADMIN ACTIONS
+        // GESTION
 
         contentLayout.addView(sectionTitle("GESTION"))
 
@@ -154,7 +138,6 @@ class AdminActivity : Activity() {
         ) {
             loadDashboardData()
         }
-
         contentLayout.addView(refreshButton, params(0, 54))
         contentLayout.addView(space(12))
 
@@ -162,30 +145,44 @@ class AdminActivity : Activity() {
             "OUVRIR L'ESPACE VPN CLIENT",
             purpleColor
         ) {
-            startActivity(
-                Intent(this, MainActivity::class.java)
-            )
+            startActivity(Intent(this, MainActivity::class.java))
         }
-
         contentLayout.addView(vpnButton, params(0, 54))
         contentLayout.addView(space(22))
 
-        // CLIENT LIST
+        // DEMANDES D'INSCRIPTION
 
-        contentLayout.addView(sectionTitle("LISTE DES CLIENTS"))
+        contentLayout.addView(
+            sectionTitle("DEMANDES D'INSCRIPTION")
+        )
 
-        val clientsInfo = TextView(this).apply {
-            text = "Les comptes clients enregistrés sur le serveur apparaîtront ici."
+        val requestDescription = TextView(this).apply {
+            text = "Examine les nouvelles inscriptions avant d'autoriser l'accès au VPN."
             textSize = 12f
             setTextColor(Color.LTGRAY)
             gravity = Gravity.CENTER
         }
+        contentLayout.addView(requestDescription, params(0, 48))
 
-        contentLayout.addView(clientsInfo, params(0, 48))
+        requestsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        contentLayout.addView(requestsContainer)
+
+        contentLayout.addView(space(22))
+
+        // CLIENTS
+
+        contentLayout.addView(sectionTitle("LISTE DES CLIENTS"))
+
+        clientsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        contentLayout.addView(clientsContainer)
 
         val logoutButton = createButton(
             "DÉCONNEXION ADMINISTRATEUR",
-            Color.rgb(170, 45, 75)
+            redColor
         ) {
             confirmLogout()
         }
@@ -204,6 +201,7 @@ class AdminActivity : Activity() {
         contentLayout.addView(copyright, params(0, 28))
 
         scroll.addView(contentLayout)
+
         root.addView(
             scroll,
             LinearLayout.LayoutParams(
@@ -216,12 +214,7 @@ class AdminActivity : Activity() {
         setContentView(root)
     }
 
-    // ==============================
-    // SESSION VERIFICATION
-    // ==============================
-
     private fun verifyAdminSession() {
-
         statusText.text = "Vérification de la session administrateur..."
 
         executor.execute {
@@ -230,17 +223,12 @@ class AdminActivity : Activity() {
 
                 runOnUiThread {
                     if (valid) {
-                        statusText.text =
-                            "SESSION ADMINISTRATEUR ACTIVE"
-
+                        statusText.text = "SESSION ADMINISTRATEUR ACTIVE"
                         loadDashboardData()
                     } else {
-                        returnToLogin(
-                            "Session administrateur absente."
-                        )
+                        returnToLogin("Session administrateur absente.")
                     }
                 }
-
             } catch (error: Exception) {
                 runOnUiThread {
                     returnToLogin(
@@ -251,12 +239,7 @@ class AdminActivity : Activity() {
         }
     }
 
-    // ==============================
-    // LOAD DASHBOARD DATA
-    // ==============================
-
     private fun loadDashboardData() {
-
         refreshButton.isEnabled = false
         statusText.text = "Chargement des données..."
 
@@ -264,6 +247,8 @@ class AdminActivity : Activity() {
             try {
                 val clients = AdminAuthManager.getClients(this)
                 val onlineCount = AdminAuthManager.getOnlineCount(this)
+                val requests =
+                    AdminAuthManager.getRegistrationRequests(this)
 
                 runOnUiThread {
                     clientsCountText.text =
@@ -272,55 +257,204 @@ class AdminActivity : Activity() {
                     onlineCountText.text =
                         "Clients connectés : $onlineCount"
 
+                    pendingCountText.text =
+                        "Demandes en attente : ${requests.size}"
+
+                    displayRequests(requests)
                     displayClients(clients)
 
-                    statusText.text =
-                        "Données actualisées avec succès."
-
+                    statusText.text = "Données actualisées avec succès."
                     refreshButton.isEnabled = true
                 }
-
             } catch (error: Exception) {
                 runOnUiThread {
                     statusText.text =
                         error.message ?: "Chargement impossible."
-
                     refreshButton.isEnabled = true
                 }
             }
         }
     }
 
-    // ==============================
-    // DISPLAY CLIENTS
-    // ==============================
+    // AFFICHAGE DES DEMANDES
+
+    private fun displayRequests(
+        requests: List<AdminRegistrationRequest>
+    ) {
+        requestsContainer.removeAllViews()
+
+        if (requests.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "Aucune demande d'inscription en attente."
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(Color.LTGRAY)
+                setPadding(0, dp(18), 0, dp(18))
+            }
+            requestsContainer.addView(empty)
+            return
+        }
+
+        requests.forEach { request ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                background = roundedBackground(
+                    Color.rgb(42, 34, 65),
+                    12
+                )
+            }
+
+            val username = TextView(this).apply {
+                text = "Utilisateur : ${request.username}"
+                textSize = 16f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+            }
+
+            val dateText = formatDate(request.createdAt)
+
+            val date = TextView(this).apply {
+                text = "Demande reçue : $dateText"
+                textSize = 11f
+                setTextColor(Color.LTGRAY)
+            }
+
+            val pending = TextView(this).apply {
+                text = "EN ATTENTE D'APPROBATION"
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.rgb(255, 190, 70))
+                setPadding(0, dp(8), 0, dp(8))
+            }
+
+            card.addView(username)
+            card.addView(date)
+            card.addView(pending)
+
+            val actions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+
+            val approveButton = createButton(
+                "APPROUVER",
+                greenColor
+            ) {
+                confirmApproval(request)
+            }
+
+            val rejectButton = createButton(
+                "REFUSER",
+                redColor
+            ) {
+                confirmRejection(request)
+            }
+
+            actions.addView(
+                approveButton,
+                LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                    marginEnd = dp(5)
+                }
+            )
+
+            actions.addView(
+                rejectButton,
+                LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                    marginStart = dp(5)
+                }
+            )
+
+            card.addView(space(8))
+            card.addView(actions)
+
+            requestsContainer.addView(card, params(0, -2))
+            requestsContainer.addView(space(10))
+        }
+    }
+
+    // APPROBATION
+
+    private fun confirmApproval(request: AdminRegistrationRequest) {
+        AlertDialog.Builder(this)
+            .setTitle("Approuver l'inscription")
+            .setMessage(
+                "Autoriser le compte ${request.username} à accéder au VPN ?"
+            )
+            .setNegativeButton("ANNULER", null)
+            .setPositiveButton("APPROUVER") { _, _ ->
+                processRegistration(request, true)
+            }
+            .show()
+    }
+
+    // REFUS
+
+    private fun confirmRejection(request: AdminRegistrationRequest) {
+        AlertDialog.Builder(this)
+            .setTitle("Refuser l'inscription")
+            .setMessage(
+                "Refuser définitivement la demande de ${request.username} ?"
+            )
+            .setNegativeButton("ANNULER", null)
+            .setPositiveButton("REFUSER") { _, _ ->
+                processRegistration(request, false)
+            }
+            .show()
+    }
+
+    private fun processRegistration(
+        request: AdminRegistrationRequest,
+        approve: Boolean
+    ) {
+        refreshButton.isEnabled = false
+        statusText.text = if (approve) {
+            "Approbation en cours..."
+        } else {
+            "Refus en cours..."
+        }
+
+        executor.execute {
+            try {
+                if (approve) {
+                    AdminAuthManager.approveRegistration(
+                        this,
+                        request.id
+                    )
+                } else {
+                    AdminAuthManager.rejectRegistration(
+                        this,
+                        request.id
+                    )
+                }
+
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        if (approve) {
+                            "Inscription approuvée."
+                        } else {
+                            "Inscription refusée."
+                        },
+                        Toast.LENGTH_LONG
+                    ).show()
+
+                    loadDashboardData()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusText.text =
+                        error.message ?: "Opération impossible."
+                    refreshButton.isEnabled = true
+                }
+            }
+        }
+    }
+
+    // AFFICHAGE DES CLIENTS
 
     private fun displayClients(clients: List<AdminClient>) {
-
-        val oldTitle = contentLayout.findViewWithTag<View>(
-            "client_list_title"
-        )
-
-        val oldContainer = contentLayout.findViewWithTag<View>(
-            "client_list_container"
-        )
-
-        if (oldTitle != null) {
-            contentLayout.removeView(oldTitle)
-        }
-
-        if (oldContainer != null) {
-            contentLayout.removeView(oldContainer)
-        }
-
-        val title = sectionTitle("COMPTES ENREGISTRÉS").apply {
-            tag = "client_list_title"
-        }
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            tag = "client_list_container"
-        }
+        clientsContainer.removeAllViews()
 
         if (clients.isEmpty()) {
             val empty = TextView(this).apply {
@@ -328,84 +462,73 @@ class AdminActivity : Activity() {
                 setTextColor(Color.LTGRAY)
                 gravity = Gravity.CENTER
                 textSize = 13f
+                setPadding(0, dp(18), 0, dp(18))
             }
-
-            container.addView(empty, params(0, 55))
-        } else {
-            clients.forEach { client ->
-
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
-                    background = roundedBackground(
-                        Color.rgb(32, 27, 65),
-                        12
-                    )
-                }
-
-                val username = TextView(this).apply {
-                    text = client.username
-                    textSize = 16f
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(Color.WHITE)
-                }
-
-                val accountStatus = TextView(this).apply {
-                    text = if (client.active) {
-                        "STATUT : ACTIF"
-                    } else {
-                        "STATUT : SUSPENDU"
-                    }
-
-                    textSize = 12f
-                    setTextColor(
-                        if (client.active) {
-                            Color.rgb(80, 220, 150)
-                        } else {
-                            Color.rgb(255, 100, 110)
-                        }
-                    )
-                }
-
-                val date = SimpleDateFormat(
-                    "dd/MM/yyyy HH:mm",
-                    Locale.getDefault()
-                ).format(Date(client.createdAt * 1000L))
-
-                val created = TextView(this).apply {
-                    text = "Création : $date"
-                    textSize = 11f
-                    setTextColor(Color.LTGRAY)
-                }
-
-                card.addView(username)
-                card.addView(accountStatus)
-                card.addView(created)
-
-                container.addView(card, params(0, 88))
-                container.addView(space(8))
-            }
+            clientsContainer.addView(empty)
+            return
         }
 
-        val index = contentLayout.indexOfChild(refreshButton) + 2
+        clients.forEach { client ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = roundedBackground(
+                    Color.rgb(32, 27, 65),
+                    12
+                )
+            }
 
-        contentLayout.addView(
-            title,
-            index.coerceAtMost(contentLayout.childCount)
-        )
+            val username = TextView(this).apply {
+                text = client.username
+                textSize = 16f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+            }
 
-        contentLayout.addView(
-            container,
-            (index + 1).coerceAtMost(contentLayout.childCount)
-        )
+            val accountStatus = TextView(this).apply {
+                text = if (client.active) {
+                    "STATUT : ACTIF"
+                } else {
+                    "STATUT : SUSPENDU"
+                }
+
+                textSize = 12f
+                setTextColor(
+                    if (client.active) {
+                        Color.rgb(80, 220, 150)
+                    } else {
+                        Color.rgb(255, 100, 110)
+                    }
+                )
+            }
+
+            val created = TextView(this).apply {
+                text = "Création : ${formatDate(client.createdAt)}"
+                textSize = 11f
+                setTextColor(Color.LTGRAY)
+            }
+
+            card.addView(username)
+            card.addView(accountStatus)
+            card.addView(created)
+
+            clientsContainer.addView(card, params(0, 88))
+            clientsContainer.addView(space(8))
+        }
     }
 
-    // ==============================
-    // LOGOUT
-    // ==============================
+    private fun formatDate(timestamp: Long): String {
+        if (timestamp <= 0L) return "Date indisponible"
+
+        return SimpleDateFormat(
+            "dd/MM/yyyy HH:mm",
+            Locale.getDefault()
+        ).format(Date(timestamp * 1000L))
+    }
+
+    // DÉCONNEXION
 
     private fun confirmLogout() {
-
         AlertDialog.Builder(this)
             .setTitle("Déconnexion administrateur")
             .setMessage(
@@ -419,7 +542,6 @@ class AdminActivity : Activity() {
     }
 
     private fun performLogout() {
-
         statusText.text = "Déconnexion en cours..."
 
         executor.execute {
@@ -427,11 +549,8 @@ class AdminActivity : Activity() {
                 AdminAuthManager.logout(this)
 
                 runOnUiThread {
-                    returnToLogin(
-                        "Session administrateur fermée."
-                    )
+                    returnToLogin("Session administrateur fermée.")
                 }
-
             } catch (error: Exception) {
                 runOnUiThread {
                     statusText.text =
@@ -457,9 +576,25 @@ class AdminActivity : Activity() {
         finish()
     }
 
-    // ==============================
-    // UI HELPERS
-    // ==============================
+    // COMPOSANTS GRAPHIQUES
+
+    private fun statisticCard(
+        value: String,
+        textColor: Int
+    ): TextView {
+        return TextView(this).apply {
+            text = value
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(textColor)
+            gravity = Gravity.CENTER
+            background = roundedBackground(
+                Color.rgb(32, 27, 65),
+                14
+            )
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+    }
 
     private fun sectionTitle(value: String): TextView {
         return TextView(this).apply {
@@ -478,7 +613,7 @@ class AdminActivity : Activity() {
     ): Button {
         return Button(this).apply {
             text = label
-            textSize = 13f
+            textSize = 12f
             setTextColor(Color.WHITE)
             background = roundedBackground(color, 14)
             setOnClickListener {
@@ -507,7 +642,11 @@ class AdminActivity : Activity() {
             } else {
                 dp(width)
             },
-            dp(height)
+            if (height == -2) {
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            } else {
+                dp(height)
+            }
         )
     }
 
