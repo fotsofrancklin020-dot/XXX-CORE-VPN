@@ -33,8 +33,16 @@ class LoginActivity : Activity() {
 
     private lateinit var usernameInput: EditText
     private lateinit var passwordInput: EditText
+    private lateinit var adminSecretInput: EditText
     private lateinit var loginButton: Button
+    private lateinit var adminLoginButton: Button
+    private lateinit var userModeButton: Button
+    private lateinit var adminModeButton: Button
     private lateinit var statusText: TextView
+    private lateinit var userFields: LinearLayout
+    private lateinit var adminFields: LinearLayout
+
+    private var adminMode = false
 
     private val bootMessages = arrayOf(
         "INITIALISATION DU SYSTÈME...",
@@ -113,12 +121,7 @@ class LoginActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(0, 220, 255))
-            setShadowLayer(
-                dp(24).toFloat(),
-                0f,
-                0f,
-                Color.MAGENTA
-            )
+            setShadowLayer(dp(24).toFloat(), 0f, 0f, Color.MAGENTA)
         }
 
         val logo = TextView(this).apply {
@@ -127,12 +130,7 @@ class LoginActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            setShadowLayer(
-                dp(14).toFloat(),
-                0f,
-                0f,
-                Color.rgb(0, 170, 255)
-            )
+            setShadowLayer(dp(14).toFloat(), 0f, 0f, Color.rgb(0, 170, 255))
         }
 
         val subtitle = TextView(this).apply {
@@ -160,7 +158,6 @@ class LoginActivity : Activity() {
                 android.content.res.ColorStateList.valueOf(
                     Color.rgb(0, 210, 255)
                 )
-
             layoutParams = LinearLayout.LayoutParams(
                 dp(190),
                 dp(5)
@@ -255,12 +252,56 @@ class LoginActivity : Activity() {
         }
 
         val title = TextView(this).apply {
-            text = "CLIENT LOGIN"
+            text = "ESPACE DE CONNEXION"
             textSize = 21f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
+
+        val modeLabel = TextView(this).apply {
+            text = "CHOISISSEZ VOTRE ACCÈS"
+            textSize = 12f
+            setTextColor(Color.rgb(190, 170, 255))
+            gravity = Gravity.CENTER
+        }
+
+        adminModeButton = createActionButton(
+            "ADMINISTRATEUR",
+            Color.rgb(190, 55, 170)
+        ).apply {
+            setOnClickListener {
+                setLoginMode(true)
+            }
+        }
+
+        userModeButton = createActionButton(
+            "UTILISATEUR",
+            Color.rgb(75, 100, 210)
+        ).apply {
+            setOnClickListener {
+                setLoginMode(false)
+            }
+        }
+
+        val modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        modeRow.addView(
+            adminModeButton,
+            LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+                marginEnd = dp(6)
+            }
+        )
+
+        modeRow.addView(
+            userModeButton,
+            LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+                marginStart = dp(6)
+            }
+        )
 
         usernameInput = createInput(
             "Nom d'utilisateur",
@@ -273,19 +314,44 @@ class LoginActivity : Activity() {
                 InputType.TYPE_TEXT_VARIATION_PASSWORD
         )
 
-        loginButton = Button(this).apply {
-            text = "SE CONNECTER"
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            background = roundedBackground(
-                Color.rgb(105, 55, 210),
-                14
-            )
-            setOnClickListener { performLogin() }
+        adminSecretInput = createInput(
+            "Clé secrète administrateur",
+            InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+        )
+
+        userFields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(usernameInput, params(0, 55))
+            addView(space(14))
+            addView(passwordInput, params(0, 55))
+        }
+
+        adminFields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(adminSecretInput, params(0, 55))
+        }
+
+        loginButton = createActionButton(
+            "SE CONNECTER",
+            Color.rgb(105, 55, 210)
+        ).apply {
+            setOnClickListener {
+                performLogin()
+            }
+        }
+
+        adminLoginButton = createActionButton(
+            "ACCÉDER AU TABLEAU ADMIN",
+            Color.rgb(180, 45, 155)
+        ).apply {
+            setOnClickListener {
+                performAdminLogin()
+            }
         }
 
         statusText = TextView(this).apply {
-            text = "Connectez-vous à votre compte client."
+            text = "Sélectionnez votre type de connexion."
             textSize = 13f
             setTextColor(Color.LTGRAY)
             gravity = Gravity.CENTER
@@ -300,20 +366,51 @@ class LoginActivity : Activity() {
 
         root.addView(logo, params(0, 55))
         root.addView(brand, params(0, 35))
-        root.addView(space(35))
+        root.addView(space(28))
         root.addView(title, params(0, 45))
-        root.addView(space(20))
-        root.addView(usernameInput, params(0, 55))
-        root.addView(space(14))
-        root.addView(passwordInput, params(0, 55))
+        root.addView(space(10))
+        root.addView(modeLabel, params(0, 30))
+        root.addView(space(12))
+        root.addView(modeRow, params(0, 52))
+        root.addView(space(25))
+        root.addView(userFields)
+        root.addView(adminFields)
         root.addView(space(22))
         root.addView(loginButton, params(0, 55))
+        root.addView(adminLoginButton, params(0, 55))
         root.addView(space(18))
         root.addView(statusText, params(0, 60))
         root.addView(space(12))
         root.addView(copyright, params(0, 30))
 
         setContentView(scroll)
+
+        setLoginMode(false)
+    }
+
+    private fun setLoginMode(isAdmin: Boolean) {
+        adminMode = isAdmin
+
+        userFields.visibility =
+            if (isAdmin) View.GONE else View.VISIBLE
+
+        adminFields.visibility =
+            if (isAdmin) View.VISIBLE else View.GONE
+
+        loginButton.visibility =
+            if (isAdmin) View.GONE else View.VISIBLE
+
+        adminLoginButton.visibility =
+            if (isAdmin) View.VISIBLE else View.GONE
+
+        statusText.text = if (isAdmin) {
+            "Connexion réservée à l'administrateur autorisé."
+        } else {
+            "Connectez-vous à votre compte client."
+        }
+
+        adminModeButton.alpha = if (isAdmin) 1f else 0.65f
+        userModeButton.alpha = if (isAdmin) 0.65f else 1f
     }
 
     private fun createInput(
@@ -335,6 +432,19 @@ class LoginActivity : Activity() {
         }
     }
 
+    private fun createActionButton(
+        label: String,
+        color: Int
+    ): Button {
+        return Button(this).apply {
+            text = label
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            background = roundedBackground(color, 14)
+        }
+    }
+
     // ==============================
     // CLIENT AUTHENTICATION
     // ==============================
@@ -350,7 +460,7 @@ class LoginActivity : Activity() {
         }
 
         loginButton.isEnabled = false
-        statusText.text = "Connexion en cours..."
+        statusText.text = "Connexion utilisateur en cours..."
 
         executor.execute {
             try {
@@ -365,7 +475,6 @@ class LoginActivity : Activity() {
                 }
 
             } catch (error: Exception) {
-
                 runOnUiThread {
                     statusText.text =
                         error.message ?: "Échec de connexion."
@@ -375,35 +484,100 @@ class LoginActivity : Activity() {
         }
     }
 
-    private fun checkExistingSession() {
+    // ==============================
+    // ADMIN AUTHENTICATION
+    // ==============================
 
-        if (!ClientAuthManager.hasStoredToken(this)) return
+    private fun performAdminLogin() {
 
-        loginButton.isEnabled = false
-        statusText.text = "Vérification de votre session..."
+        val secret = adminSecretInput.text.toString()
+
+        if (secret.isBlank()) {
+            statusText.text = "Entrez la clé administrateur."
+            return
+        }
+
+        adminLoginButton.isEnabled = false
+        statusText.text = "Vérification administrateur..."
 
         executor.execute {
             try {
-                val account = ClientAuthManager.verifySession(
+                AdminAuthManager.login(
+                    applicationContext,
+                    secret
+                )
+
+                val valid = AdminAuthManager.verifySession(
                     applicationContext
                 )
 
                 runOnUiThread {
-                    if (account != null) {
-                        openMainActivity()
+                    if (valid) {
+                        openAdminActivity()
                     } else {
                         statusText.text =
-                            "Veuillez vous connecter."
-                        loginButton.isEnabled = true
+                            "Session administrateur non valide."
+                        adminLoginButton.isEnabled = true
                     }
                 }
 
             } catch (error: Exception) {
-
                 runOnUiThread {
                     statusText.text =
-                        error.message ?: "Vérification impossible."
-                    loginButton.isEnabled = true
+                        error.message ?: "Connexion administrateur échouée."
+                    adminLoginButton.isEnabled = true
+                }
+            }
+        }
+    }
+
+    // ==============================
+    // EXISTING SESSION
+    // ==============================
+
+    private fun checkExistingSession() {
+
+        executor.execute {
+            try {
+                if (AdminAuthManager.hasStoredToken(this)) {
+                    val adminValid = AdminAuthManager.verifySession(
+                        applicationContext
+                    )
+
+                    if (adminValid) {
+                        runOnUiThread {
+                            openAdminActivity()
+                        }
+                        return@execute
+                    }
+                }
+
+                if (ClientAuthManager.hasStoredToken(this)) {
+                    val account = ClientAuthManager.verifySession(
+                        applicationContext
+                    )
+
+                    if (account != null) {
+                        runOnUiThread {
+                            openMainActivity()
+                        }
+                        return@execute
+                    }
+                }
+
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        statusText.text =
+                            "Sélectionnez votre type de connexion."
+                    }
+                }
+
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        statusText.text =
+                            error.message ?: "Vérification de session impossible."
+                    }
                 }
             }
         }
@@ -411,6 +585,11 @@ class LoginActivity : Activity() {
 
     private fun openMainActivity() {
         startActivity(Intent(this, MainActivity::class.java))
+        finish()
+    }
+
+    private fun openAdminActivity() {
+        startActivity(Intent(this, AdminActivity::class.java))
         finish()
     }
 
