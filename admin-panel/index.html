@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101827">
-  <title>FRANKDEV BUILD — Administration XXX-CORE-VPN</title>
+  <title>CLOUDFLARE-X-UI — FRANKDEV BUILD</title>
 
   <style>
     :root {
@@ -235,9 +235,99 @@
       font-size:12px;
     }
 
-    .status.off {
-      background:#422a31;
-      color:#ffb6c2;
+    .status.off { background:#422a31;color:#ffb6c2; }
+
+    /* INDICATEURS LUMINEUX DE PRESENCE */
+
+    .presence {
+      display:inline-flex;
+      align-items:center;
+      gap:8px;
+      white-space:nowrap;
+      font-size:12px;
+      font-weight:700;
+    }
+
+    .presence-dot {
+      width:10px;
+      height:10px;
+      border-radius:50%;
+      display:inline-block;
+      background:#8792a2;
+    }
+
+    .presence.active { color:#5df59b; }
+
+    .presence.active .presence-dot {
+      background:#35f28a;
+      box-shadow:0 0 7px #35f28a,0 0 15px #35f28a,0 0 25px #35f28a;
+      animation:pulsePresence 1.5s infinite;
+    }
+
+    .presence.idle { color:#ffd166; }
+
+    .presence.idle .presence-dot {
+      background:#ffd166;
+      box-shadow:0 0 9px #ffd166;
+    }
+
+    .presence.offline { color:#ff7185; }
+
+    .presence.offline .presence-dot {
+      background:#ff526b;
+      box-shadow:0 0 8px #ff526b;
+    }
+
+    .presence.disabled { color:#9aabc0; }
+
+    .presence.disabled .presence-dot {
+      background:#778397;
+    }
+
+    @keyframes pulsePresence {
+      0%,100% { transform:scale(1);opacity:1; }
+      50% { transform:scale(.72);opacity:.55; }
+    }
+
+    /* DEMANDES D'INSCRIPTION */
+
+    .request-list {
+      display:grid;
+      gap:10px;
+    }
+
+    .request-item {
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      gap:14px;
+      flex-wrap:wrap;
+      padding:14px;
+      background:var(--panel2);
+      border:1px solid var(--line);
+      border-radius:12px;
+    }
+
+    .request-meta { min-width:0; }
+
+    .request-meta strong {
+      display:block;
+      overflow-wrap:anywhere;
+    }
+
+    .request-meta small { color:var(--muted); }
+
+    .request-actions {
+      display:flex;
+      gap:8px;
+      flex-wrap:wrap;
+    }
+
+    .request-actions button { padding:9px 12px; }
+
+    .approve {
+      background:#35d889;
+      color:#062014;
     }
 
     .empty {
@@ -332,8 +422,8 @@
       <div class="brand">
         <div class="logo">F</div>
         <div>
-          <strong>FRANKDEV BUILD</strong>
-          <small>XXX-CORE-VPN · Administration</small>
+          <strong>CLOUDFLARE-X-UI</strong>
+          <small>Administration sécurisée · XXX-CORE VPN</small>
         </div>
       </div>
 
@@ -342,12 +432,12 @@
       </button>
     </header>
 
-    <!-- ADMIN LOGIN -->
+    <!-- CONNEXION ADMINISTRATEUR -->
 
     <section id="loginView" class="panel login">
-      <div class="eyebrow">Espace privé</div>
-      <h1>Panneau administrateur</h1>
-      <p>Authentification réservée à l'administrateur FRANKDEV.</p>
+      <div class="eyebrow">CLOUDFLARE-X-UI · Espace privé</div>
+      <h1>Connexion administrateur</h1>
+      <p>Console sécurisée de XXX-CORE VPN — FRANKDEV BUILD.</p>
 
       <form id="loginForm">
         <div class="field">
@@ -370,13 +460,13 @@
       </form>
     </section>
 
-    <!-- ADMIN DASHBOARD -->
+    <!-- TABLEAU DE BORD -->
 
     <section id="dashboardView" class="hidden">
 
-      <div class="eyebrow">Vue d'ensemble</div>
+      <div class="eyebrow">CLOUDFLARE-X-UI · Console centrale</div>
       <h1>Tableau de bord</h1>
-      <p>Gestion privée des clients XXX-CORE-VPN.</p>
+      <p>Gestion des comptes, des demandes et de la présence XXX-CORE VPN.</p>
 
       <div class="grid">
         <div class="stat">
@@ -390,14 +480,12 @@
         </div>
 
         <div class="stat">
-          <span>État de session</span>
-          <strong style="font-size:17px;color:var(--accent)">
-            Protégée
-          </strong>
+          <span>Demandes en attente</span>
+          <strong id="pendingRequests">—</strong>
         </div>
       </div>
 
-      <!-- CREATE CLIENT -->
+      <!-- CREATION CLIENT -->
 
       <section class="panel">
         <h2>Créer un utilisateur</h2>
@@ -439,7 +527,7 @@
         <div id="createMessage" class="notice" role="status"></div>
       </section>
 
-      <!-- SUBSCRIPTION MANAGEMENT -->
+      <!-- GESTION ABONNEMENT -->
 
       <section id="subscriptionPanel" class="panel hidden">
 
@@ -533,7 +621,24 @@
         ></div>
       </section>
 
-      <!-- CLIENT LIST -->
+      <!-- DEMANDES D'INSCRIPTION -->
+
+      <section class="panel" style="margin-top:20px">
+        <div class="toolbar">
+          <h2>Demandes d'inscription</h2>
+          <button id="refreshRequestsBtn" class="secondary" type="button">
+            Actualiser les demandes
+          </button>
+        </div>
+
+        <div id="requestsList" class="request-list">
+          <div class="empty">Chargement des demandes…</div>
+        </div>
+
+        <div id="requestsMessage" class="notice" role="status"></div>
+      </section>
+
+      <!-- LISTE DES CLIENTS -->
 
       <div class="toolbar">
         <h2>Clients</h2>
@@ -550,6 +655,7 @@
             <tr>
               <th>Utilisateur</th>
               <th>État</th>
+              <th>Présence VPN</th>
               <th>Création</th>
               <th>Abonnement</th>
             </tr>
@@ -557,7 +663,7 @@
 
           <tbody id="clientsBody">
             <tr>
-              <td colspan="4" class="empty">Chargement…</td>
+              <td colspan="5" class="empty">Chargement…</td>
             </tr>
           </tbody>
         </table>
@@ -567,12 +673,12 @@
 
     </section>
 
-    <!-- FOOTER -->
+    <!-- PIED DE PAGE -->
 
     <footer class="foot">
       <div>
-        © 2026 <strong>FRANKDEV BUILD</strong>
-        — XXX-CORE-VPN. Tous droits réservés.
+        <strong>CLOUDFLARE-X-UI</strong> · © 2026
+        <strong>FRANKDEV BUILD</strong> — XXX-CORE VPN.
       </div>
       <div>
         Conçu, développé et édité par
@@ -643,7 +749,7 @@
       return data;
     }
 
-    // FORMAT HELPERS
+    // FORMATAGE
 
     function formatBytes(bytes) {
       const value = Number(bytes || 0);
@@ -692,7 +798,7 @@
       return card;
     }
 
-    // LOGIN / LOGOUT VIEW
+    // CONNEXION / DECONNEXION
 
     function showLogin(message = "") {
       adminToken = null;
@@ -714,9 +820,10 @@
       logoutBtn.classList.remove("hidden");
 
       loadDashboard();
+      loadRegistrationRequests();
     }
 
-    // ADMIN LOGIN
+    // CONNEXION ADMINISTRATEUR
 
     $("loginForm").addEventListener("submit", async event => {
       event.preventDefault();
@@ -752,13 +859,12 @@
       }
     });
 
-    // LOAD CLIENTS AND DASHBOARD
+    // CHARGEMENT CLIENTS ET PRESENCE
 
     async function loadDashboard() {
       $("dashboardMessage").textContent = "";
-
       $("clientsBody").innerHTML =
-        '<tr><td colspan="4" class="empty">Chargement…</td></tr>';
+        '<tr><td colspan="5" class="empty">Chargement…</td></tr>';
 
       try {
         const [clientsData, onlineData] = await Promise.all([
@@ -770,6 +876,14 @@
           ? clientsData.clients
           : [];
 
+        const presence = Array.isArray(onlineData.clients)
+          ? onlineData.clients
+          : [];
+
+        const byId = new Map(
+          presence.map(item => [item.client_id || item.id, item])
+        );
+
         $("totalClients").textContent = String(clients.length);
 
         $("onlineClients").textContent = String(
@@ -778,7 +892,7 @@
 
         if (!clients.length) {
           $("clientsBody").innerHTML =
-            '<tr><td colspan="4" class="empty">Aucun client enregistré.</td></tr>';
+            '<tr><td colspan="5" class="empty">Aucun client enregistré.</td></tr>';
 
           return;
         }
@@ -786,13 +900,12 @@
         $("clientsBody").replaceChildren(
           ...clients.map(client => {
             const tr = document.createElement("tr");
-
             const username = document.createElement("td");
-            const status = document.createElement("td");
-            const pill = document.createElement("span");
+            const state = document.createElement("td");
+            const presenceCell = document.createElement("td");
             const created = document.createElement("td");
             const actions = document.createElement("td");
-            const subscriptionButton = document.createElement("button");
+            const pill = document.createElement("span");
 
             username.textContent = client.username || "—";
 
@@ -804,7 +917,31 @@
               ? "Actif"
               : "Désactivé";
 
-            status.append(pill);
+            state.append(pill);
+
+            const info = byId.get(client.id);
+
+            const code = !client.active
+              ? "disabled"
+              : (info?.presence_status || "offline");
+
+            const labels = {
+              active: "En ligne · actif",
+              idle: "En ligne · inactif",
+              offline: "Hors ligne",
+              disabled: "Compte désactivé"
+            };
+
+            const badge = document.createElement("span");
+            const dot = document.createElement("span");
+            const label = document.createElement("span");
+
+            badge.className = "presence " + code;
+            dot.className = "presence-dot";
+            label.textContent = labels[code] || "Indisponible";
+
+            badge.append(dot, label);
+            presenceCell.append(badge);
 
             created.textContent = client.created_at
               ? new Date(
@@ -812,22 +949,25 @@
                 ).toLocaleDateString("fr-FR")
               : "—";
 
-            subscriptionButton.type = "button";
-            subscriptionButton.className = "secondary";
-            subscriptionButton.textContent = "Gérer";
+            const manage = document.createElement("button");
 
-            subscriptionButton.addEventListener("click", () => {
+            manage.type = "button";
+            manage.className = "secondary";
+            manage.textContent = "Gérer";
+
+            manage.addEventListener("click", () => {
               openSubscription(
                 client.id,
                 client.username
               );
             });
 
-            actions.append(subscriptionButton);
+            actions.append(manage);
 
             tr.append(
               username,
-              status,
+              state,
+              presenceCell,
               created,
               actions
             );
@@ -838,13 +978,176 @@
 
       } catch (error) {
         $("clientsBody").innerHTML =
-          '<tr><td colspan="4" class="empty">Impossible de charger les clients.</td></tr>';
+          '<tr><td colspan="5" class="empty">Impossible de charger les clients.</td></tr>';
 
         $("dashboardMessage").textContent = error.message;
       }
     }
 
-    // CREATE CLIENT
+    // DEMANDES D'INSCRIPTION
+
+    async function loadRegistrationRequests() {
+      const list = $("requestsList");
+      const message = $("requestsMessage");
+
+      list.replaceChildren();
+      message.textContent = "";
+      message.classList.remove("success");
+
+      try {
+        const result = await api("/admin/registration-requests");
+
+        const requests = Array.isArray(result.requests)
+          ? result.requests
+          : [];
+
+        $("pendingRequests").textContent = String(
+          result.total ?? requests.length
+        );
+
+        if (!requests.length) {
+          const empty = document.createElement("div");
+
+          empty.className = "empty";
+          empty.textContent =
+            "Aucune demande d'inscription en attente.";
+
+          list.append(empty);
+          return;
+        }
+
+        for (const request of requests) {
+          const item = document.createElement("div");
+          const meta = document.createElement("div");
+          const name = document.createElement("strong");
+          const date = document.createElement("small");
+          const actions = document.createElement("div");
+          const approve = document.createElement("button");
+          const reject = document.createElement("button");
+
+          item.className = "request-item";
+          meta.className = "request-meta";
+
+          name.textContent =
+            request.username || "Utilisateur sans nom";
+
+          date.textContent = "Demande reçue : " + (
+            request.created_at
+              ? new Date(
+                  request.created_at * 1000
+                ).toLocaleString("fr-FR")
+              : "Date inconnue"
+          );
+
+          meta.append(name, date);
+
+          actions.className = "request-actions";
+
+          approve.type = "button";
+          approve.className = "approve";
+          approve.textContent = "APPROUVER";
+
+          reject.type = "button";
+          reject.className = "danger";
+          reject.textContent = "REFUSER";
+
+          approve.addEventListener("click", () => {
+            reviewRegistration(
+              request.id,
+              "approve",
+              approve,
+              reject
+            );
+          });
+
+          reject.addEventListener("click", () => {
+            reviewRegistration(
+              request.id,
+              "reject",
+              approve,
+              reject
+            );
+          });
+
+          actions.append(approve, reject);
+          item.append(meta, actions);
+          list.append(item);
+        }
+
+      } catch (error) {
+        $("pendingRequests").textContent = "—";
+
+        const empty = document.createElement("div");
+
+        empty.className = "empty";
+        empty.textContent =
+          "Impossible de charger les demandes.";
+
+        list.append(empty);
+        message.textContent = error.message;
+      }
+    }
+
+    // APPROUVER OU REFUSER UNE INSCRIPTION
+
+    async function reviewRegistration(
+      id,
+      decision,
+      approveButton,
+      rejectButton
+    ) {
+      const verb = decision === "approve"
+        ? "approuver"
+        : "refuser";
+
+      if (!confirm(
+        "Confirmer : " + verb +
+        " cette demande d'inscription ?"
+      )) {
+        return;
+      }
+
+      approveButton.disabled = true;
+      rejectButton.disabled = true;
+
+      $("requestsMessage").textContent = "";
+
+      try {
+        const result = await api(
+          "/admin/registration-requests/" +
+          encodeURIComponent(id) +
+          "/" +
+          decision,
+          {
+            method: "POST"
+          }
+        );
+
+        $("requestsMessage").classList.add("success");
+
+        $("requestsMessage").textContent =
+          result.message ||
+          (
+            decision === "approve"
+              ? "Inscription approuvée."
+              : "Inscription refusée."
+          );
+
+        await Promise.all([
+          loadRegistrationRequests(),
+          loadDashboard()
+        ]);
+
+      } catch (error) {
+        $("requestsMessage").classList.remove("success");
+        $("requestsMessage").textContent = error.message;
+
+        approveButton.disabled = false;
+        rejectButton.disabled = false;
+      }
+    }
+
+    // CREATION CLIENT
 
     $("createForm").addEventListener("submit", async event => {
       event.preventDefault();
@@ -883,7 +1186,7 @@
       }
     });
 
-    // OPEN SUBSCRIPTION PANEL
+    // OUVRIR ABONNEMENT
 
     async function openSubscription(clientId, username) {
       selectedClientId = clientId;
@@ -909,7 +1212,7 @@
       await loadSubscription();
     }
 
-    // LOAD SUBSCRIPTION
+    // CHARGER ABONNEMENT
 
     async function loadSubscription() {
       if (!selectedClientId) return;
@@ -1005,9 +1308,12 @@
         }
 
         const lifetimeTitle = document.createElement("h2");
-        lifetimeTitle.textContent = "Consommation totale historique";
+
+        lifetimeTitle.textContent =
+          "Consommation totale historique";
 
         const lifetimeGrid = document.createElement("div");
+
         lifetimeGrid.className = "subscription-grid";
 
         lifetimeGrid.append(
@@ -1036,7 +1342,7 @@
       }
     }
 
-    // CREATE OR RENEW SUBSCRIPTION
+    // CREER OU RENOUVELER ABONNEMENT
 
     $("subscriptionForm").addEventListener("submit", async event => {
       event.preventDefault();
@@ -1064,14 +1370,18 @@
           durationDays < 1 ||
           durationDays > 3650
         ) {
-          throw new Error("La durée doit être comprise entre 1 et 3650 jours.");
+          throw new Error(
+            "La durée doit être comprise entre 1 et 3650 jours."
+          );
         }
 
         if (
           !Number.isSafeInteger(quotaBytes) ||
           quotaBytes < 0
         ) {
-          throw new Error("Le quota doit être un nombre entier positif ou égal à zéro.");
+          throw new Error(
+            "Le quota doit être un nombre entier positif ou égal à zéro."
+          );
         }
 
         const result = await api(
@@ -1103,7 +1413,7 @@
       }
     });
 
-    // SUSPEND OR CANCEL SUBSCRIPTION
+    // SUSPENDRE OU ANNULER ABONNEMENT
 
     async function changeSubscriptionStatus(status) {
       if (!selectedClientId) {
@@ -1173,7 +1483,7 @@
       changeSubscriptionStatus("cancelled");
     });
 
-    // CLOSE SUBSCRIPTION PANEL
+    // FERMER ABONNEMENT
 
     $("closeSubscriptionBtn").addEventListener("click", () => {
       $("subscriptionPanel").classList.add("hidden");
@@ -1184,11 +1494,19 @@
       $("subscriptionMessage").textContent = "";
     });
 
-    // REFRESH DASHBOARD
+    // ACTUALISATION
 
-    $("refreshBtn").addEventListener("click", loadDashboard);
+    $("refreshBtn").addEventListener("click", () => {
+      loadDashboard();
+      loadRegistrationRequests();
+    });
 
-    // ADMIN LOGOUT
+    $("refreshRequestsBtn").addEventListener(
+      "click",
+      loadRegistrationRequests
+    );
+
+    // DECONNEXION ADMINISTRATEUR
 
     logoutBtn.addEventListener("click", async () => {
       try {
