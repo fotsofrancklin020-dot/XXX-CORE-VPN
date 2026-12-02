@@ -249,7 +249,99 @@ export default {
         }, 503);
       }
     }
+     // CLIENT REGISTRATION - MANUAL ADMIN APPROVAL
+if (
+  request.method === "POST" &&
+  url.pathname === "/client/register"
+) {
+  let body: {
+    username?: unknown;
+    password?: unknown;
+  };
 
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "Invalid JSON" }, 400);
+  }
+
+  const username =
+    typeof body.username === "string"
+      ? body.username.trim().toLowerCase()
+      : "";
+
+  const password = body.password;
+
+  if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
+    return json({ error: "Nom d'utilisateur invalide" }, 400);
+  }
+
+  if (
+    typeof password !== "string" ||
+    password.length < 10 ||
+    password.length > 128
+  ) {
+    return json({
+      error: "Le mot de passe doit contenir entre 10 et 128 caractères",
+    }, 400);
+  }
+
+  try {
+    const existingClient = await env.DB.prepare(
+      `SELECT id FROM clients
+       WHERE lower(username) = ?
+       LIMIT 1`
+    )
+      .bind(username)
+      .first();
+
+    if (existingClient) {
+      return json({
+        error: "Ce nom d'utilisateur est déjà utilisé",
+      }, 409);
+    }
+
+    const existingRequest = await env.DB.prepare(
+      `SELECT id FROM client_registration_requests
+       WHERE lower(username) = ?
+         AND status = 'pending'
+       LIMIT 1`
+    )
+      .bind(username)
+      .first();
+
+    if (existingRequest) {
+      return json({
+        error: "Une demande d'inscription est déjà en attente",
+      }, 409);
+    }
+
+    const id = crypto.randomUUID();
+    const passwordHash = await hashPassword(password);
+    const now = Math.floor(Date.now() / 1000);
+
+    await env.DB.prepare(
+      `INSERT INTO client_registration_requests (
+        id, username, password_hash, status, created_at
+      )
+      VALUES (?, ?, ?, 'pending', ?)`
+    )
+      .bind(id, username, passwordHash, now)
+      .run();
+
+    return json({
+      status: "pending",
+      message: "Votre demande a été envoyée. Elle attend l'approbation de l'administrateur.",
+    }, 201);
+
+  } catch (error) {
+    console.error("CLIENT_REGISTRATION_ERROR:", error);
+
+    return json({
+      error: "Impossible d'enregistrer la demande",
+    }, 500);
+  }
+}
     // CLIENT LOGIN - ANDROID AUTHENTICATION
     if (
       request.method === "POST" &&
@@ -1462,6 +1554,203 @@ export default {
         return json({ error: "Logout failed" }, 500);
       }
     }
+    
+    // ADMIN REGISTRATION REQUESTS
+if (
+  request.method === "GET" &&
+  url.pathname === "/admin/registration-requests"
+) {
+  const authError = await requireAdmin(request, env);
+  if (authError) return authError;
+
+  try {
+    const result = await env.DB.prepare(
+      `SELECT id, username, status, created_at
+       FROM client_registration_requests
+       WHERE status = 'pending'
+       ORDER BY created_at ASC`
+    ).all();
+
+    return json({
+      status: "ok",
+      requests: result.results,
+      total: result.results.length,
+    });
+
+  } catch (error) {
+    console.error("REGISTRATION_REQUESTS_ERROR:", error);
+    return json({ error: "Impossible de charger les demandes" }, 500);
+  }
+}
+
+// APPROVE REGISTRATION
+const approveRegistrationMatch = url.pathname.match(
+  /^\/admin\/registration-requests\/([0-9a-f-]{36})\/approve$/i
+);
+
+if (
+  request.method === "POST" &&
+  approveRegistrationMatch
+) {
+  const authError = await requireAdmin(request, env);
+  if (authError) return authError;
+
+  const requestId = approveRegistrationMatch[1];
+  const clientId = crypto.randomUUID();
+  const now = Math.floor(Date.now() / 1000);
+
+  try {
+    const registration = await env.DB.prepare(
+      `SELECT id, username
+       FROM client_registration_requests
+       WHERE id = ? AND status = 'pending'
+       LIMIT 1`
+    )
+      .bind(requestId)
+      .first<{ id: string; username: string }>();
+
+    if (!registration) {
+      return json({
+        error: "Demande introuvable ou déjà traitée",
+      }, 404);
+    }
+
+    const existingClient = await env.DB.prepare(
+      `SELECT id FROM clients
+       WHERE lower(username) = lower(?)
+       LIMIT 1`
+    )
+      .bind(registration.username)
+      .first();
+
+    if (existingClient) {
+      return json({
+        error: "Un compte utilise déjà ce nom d'utilisateur",
+      }, 409);
+    }
+
+    const results = await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO clients (
+          id, username, password_hash, active, created_at
+        )
+        SELECT ?, username, password_hash, 1, ?
+        FROM client_registration_requests
+        WHERE id = ?
+          AND status = 'pending'
+          AND NOT EXISTS (
+            SELECT 1 FROM clients
+            WHERE lower(username) =
+                  lower(client_registration_requests.username)
+          )`
+      ).bind(clientId, now, requestId),
+
+      env.DB.prepare(
+        `UPDATE client_registration_requests
+         SET status = 'approved',
+             reviewed_at = ?,
+             reviewed_by = 'admin',
+             password_hash = ''
+         WHERE id = ?
+           AND status = 'pending'
+           AND EXISTS (
+             SELECT 1 FROM clients WHERE id = ?
+           )`
+      ).bind(now, requestId, clientId),
+
+      env.DB.prepare(
+        `INSERT INTO admin_logs (id, action, details, created_at)
+         SELECT ?, ?, ?, ?
+         WHERE EXISTS (
+           SELECT 1
+           FROM client_registration_requests
+           WHERE id = ?
+             AND status = 'approved'
+             AND reviewed_at = ?
+         )`
+      ).bind(
+        crypto.randomUUID(),
+        "REGISTRATION_APPROVED",
+        `Registration approved: ${registration.username}`,
+        now,
+        requestId,
+        now
+      ),
+    ]);
+
+    if (results[0].meta.changes !== 1 ||
+        results[1].meta.changes !== 1) {
+      return json({
+        error: "La demande n'a pas pu être approuvée",
+      }, 409);
+    }
+
+    return json({
+      status: "approved",
+      client: {
+        id: clientId,
+        username: registration.username,
+        active: true,
+      },
+      message: "Compte utilisateur créé",
+    }, 201);
+
+  } catch (error) {
+    console.error("REGISTRATION_APPROVAL_ERROR:", error);
+    return json({ error: "Échec de l'approbation" }, 500);
+  }
+}
+
+// REJECT REGISTRATION
+const rejectRegistrationMatch = url.pathname.match(
+  /^\/admin\/registration-requests\/([0-9a-f-]{36})\/reject$/i
+);
+
+if (
+  request.method === "POST" &&
+  rejectRegistrationMatch
+) {
+  const authError = await requireAdmin(request, env);
+  if (authError) return authError;
+
+  const requestId = rejectRegistrationMatch[1];
+  const now = Math.floor(Date.now() / 1000);
+
+  try {
+    const result = await env.DB.prepare(
+      `UPDATE client_registration_requests
+       SET status = 'rejected',
+           reviewed_at = ?,
+           reviewed_by = 'admin',
+           password_hash = ''
+       WHERE id = ?
+         AND status = 'pending'`
+    )
+      .bind(now, requestId)
+      .run();
+
+    if (result.meta.changes === 0) {
+      return json({
+        error: "Demande introuvable ou déjà traitée",
+      }, 404);
+    }
+
+    await logAdminAction(
+      env,
+      "REGISTRATION_REJECTED",
+      `Registration request rejected: ${requestId}`
+    );
+
+    return json({
+      status: "rejected",
+      message: "Demande d'inscription refusée",
+    });
+
+  } catch (error) {
+    console.error("REGISTRATION_REJECTION_ERROR:", error);
+    return json({ error: "Échec du refus" }, 500);
+  }
+}
 
     // ADMIN CLIENT LIST AND CREATION
     if (
