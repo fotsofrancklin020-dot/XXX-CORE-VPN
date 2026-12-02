@@ -118,7 +118,12 @@ object AdminAuthManager {
                 AdminClient(
                     id = item.optString("id"),
                     username = item.optString("username"),
-                    active = item.optInt("active") == 1,
+                    active = when (val value = item.opt("active")) {
+    is Boolean -> value
+    is Number -> value.toInt() == 1
+    else -> value?.toString() == "1" ||
+        value?.toString()?.equals("true", true) == true
+},
                     createdAt = item.optLong("created_at")
                 )
             )
