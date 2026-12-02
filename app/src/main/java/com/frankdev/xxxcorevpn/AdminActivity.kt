@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -30,6 +31,7 @@ class AdminActivity : Activity() {
     private lateinit var onlineCountText: TextView
     private lateinit var pendingCountText: TextView
     private lateinit var refreshButton: Button
+    private lateinit var createClientButton: Button
     private lateinit var requestsContainer: LinearLayout
     private lateinit var clientsContainer: LinearLayout
 
@@ -38,6 +40,7 @@ class AdminActivity : Activity() {
     private val purpleColor = Color.rgb(115, 65, 220)
     private val greenColor = Color.rgb(35, 155, 105)
     private val redColor = Color.rgb(170, 45, 75)
+    private val orangeColor = Color.rgb(190, 110, 35)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,20 +106,16 @@ class AdminActivity : Activity() {
         }
         contentLayout.addView(statusText, params(0, 42))
 
-        // STATISTIQUES
-
         contentLayout.addView(sectionTitle("STATISTIQUES"))
 
         clientsCountText = statisticCard(
-            "Clients enregistrés : --",
-            Color.WHITE
+            "Clients enregistrés : --", Color.WHITE
         )
         contentLayout.addView(clientsCountText, params(0, 65))
         contentLayout.addView(space(10))
 
         onlineCountText = statisticCard(
-            "Clients connectés : --",
-            accentColor
+            "Clients connectés : --", accentColor
         )
         contentLayout.addView(onlineCountText, params(0, 65))
         contentLayout.addView(space(10))
@@ -127,8 +126,6 @@ class AdminActivity : Activity() {
         )
         contentLayout.addView(pendingCountText, params(0, 65))
         contentLayout.addView(space(22))
-
-        // GESTION
 
         contentLayout.addView(sectionTitle("GESTION"))
 
@@ -150,8 +147,6 @@ class AdminActivity : Activity() {
         contentLayout.addView(vpnButton, params(0, 54))
         contentLayout.addView(space(22))
 
-        // DEMANDES D'INSCRIPTION
-
         contentLayout.addView(
             sectionTitle("DEMANDES D'INSCRIPTION")
         )
@@ -171,9 +166,24 @@ class AdminActivity : Activity() {
 
         contentLayout.addView(space(22))
 
-        // CLIENTS
+        contentLayout.addView(sectionTitle("GESTION DES COMPTES CLIENTS"))
 
-        contentLayout.addView(sectionTitle("LISTE DES CLIENTS"))
+        val clientDescription = TextView(this).apply {
+            text = "Crée, suspends, réactive ou supprime les comptes utilisateurs."
+            textSize = 12f
+            setTextColor(Color.LTGRAY)
+            gravity = Gravity.CENTER
+        }
+        contentLayout.addView(clientDescription, params(0, 48))
+
+        createClientButton = createButton(
+            "＋ CRÉER UN NOUVEAU CLIENT",
+            greenColor
+        ) {
+            showCreateClientDialog()
+        }
+        contentLayout.addView(createClientButton, params(0, 54))
+        contentLayout.addView(space(14))
 
         clientsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -241,6 +251,7 @@ class AdminActivity : Activity() {
 
     private fun loadDashboardData() {
         refreshButton.isEnabled = false
+        createClientButton.isEnabled = false
         statusText.text = "Chargement des données..."
 
         executor.execute {
@@ -265,18 +276,20 @@ class AdminActivity : Activity() {
 
                     statusText.text = "Données actualisées avec succès."
                     refreshButton.isEnabled = true
+                    createClientButton.isEnabled = true
                 }
             } catch (error: Exception) {
                 runOnUiThread {
                     statusText.text =
                         error.message ?: "Chargement impossible."
                     refreshButton.isEnabled = true
+                    createClientButton.isEnabled = true
                 }
             }
         }
     }
 
-    // AFFICHAGE DES DEMANDES
+    // DEMANDES D'INSCRIPTION
 
     private fun displayRequests(
         requests: List<AdminRegistrationRequest>
@@ -296,41 +309,32 @@ class AdminActivity : Activity() {
         }
 
         requests.forEach { request ->
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), dp(14), dp(14), dp(14))
-                background = roundedBackground(
-                    Color.rgb(42, 34, 65),
-                    12
-                )
-            }
+            val card = createCard()
 
-            val username = TextView(this).apply {
-                text = "Utilisateur : ${request.username}"
-                textSize = 16f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.WHITE)
-            }
+            val username = createText(
+                "Utilisateur : ${request.username}",
+                16f,
+                Color.WHITE,
+                true
+            )
 
-            val dateText = formatDate(request.createdAt)
+            val date = createText(
+                "Demande reçue : ${formatDate(request.createdAt)}",
+                11f,
+                Color.LTGRAY
+            )
 
-            val date = TextView(this).apply {
-                text = "Demande reçue : $dateText"
-                textSize = 11f
-                setTextColor(Color.LTGRAY)
-            }
-
-            val pending = TextView(this).apply {
-                text = "EN ATTENTE D'APPROBATION"
-                textSize = 11f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.rgb(255, 190, 70))
-                setPadding(0, dp(8), 0, dp(8))
-            }
+            val pending = createText(
+                "EN ATTENTE D'APPROBATION",
+                11f,
+                Color.rgb(255, 190, 70),
+                true
+            )
 
             card.addView(username)
             card.addView(date)
             card.addView(pending)
+            card.addView(space(8))
 
             val actions = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -338,15 +342,13 @@ class AdminActivity : Activity() {
             }
 
             val approveButton = createButton(
-                "APPROUVER",
-                greenColor
+                "APPROUVER", greenColor
             ) {
                 confirmApproval(request)
             }
 
             val rejectButton = createButton(
-                "REFUSER",
-                redColor
+                "REFUSER", redColor
             ) {
                 confirmRejection(request)
             }
@@ -365,15 +367,11 @@ class AdminActivity : Activity() {
                 }
             )
 
-            card.addView(space(8))
             card.addView(actions)
-
             requestsContainer.addView(card, params(0, -2))
             requestsContainer.addView(space(10))
         }
     }
-
-    // APPROBATION
 
     private fun confirmApproval(request: AdminRegistrationRequest) {
         AlertDialog.Builder(this)
@@ -387,8 +385,6 @@ class AdminActivity : Activity() {
             }
             .show()
     }
-
-    // REFUS
 
     private fun confirmRejection(request: AdminRegistrationRequest) {
         AlertDialog.Builder(this)
@@ -407,7 +403,8 @@ class AdminActivity : Activity() {
         request: AdminRegistrationRequest,
         approve: Boolean
     ) {
-        refreshButton.isEnabled = false
+        setManagementEnabled(false)
+
         statusText.text = if (approve) {
             "Approbation en cours..."
         } else {
@@ -418,24 +415,19 @@ class AdminActivity : Activity() {
             try {
                 if (approve) {
                     AdminAuthManager.approveRegistration(
-                        this,
-                        request.id
+                        this, request.id
                     )
                 } else {
                     AdminAuthManager.rejectRegistration(
-                        this,
-                        request.id
+                        this, request.id
                     )
                 }
 
                 runOnUiThread {
                     Toast.makeText(
                         this,
-                        if (approve) {
-                            "Inscription approuvée."
-                        } else {
-                            "Inscription refusée."
-                        },
+                        if (approve) "Inscription approuvée."
+                        else "Inscription refusée.",
                         Toast.LENGTH_LONG
                     ).show()
 
@@ -445,13 +437,114 @@ class AdminActivity : Activity() {
                 runOnUiThread {
                     statusText.text =
                         error.message ?: "Opération impossible."
-                    refreshButton.isEnabled = true
+                    setManagementEnabled(true)
                 }
             }
         }
     }
 
-    // AFFICHAGE DES CLIENTS
+    // CRÉATION D'UN CLIENT
+
+    private fun showCreateClientDialog() {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(12), dp(22), dp(4))
+        }
+
+        val usernameInput = EditText(this).apply {
+            hint = "Identifiant (ex. client01)"
+            singleLine = true
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+        }
+
+        val passwordInput = EditText(this).apply {
+            hint = "Mot de passe (10 caractères minimum)"
+            singleLine = true
+            inputType = 129
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+        }
+
+        form.addView(usernameInput, params(0, 55))
+        form.addView(passwordInput, params(0, 55))
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Créer un compte client")
+            .setMessage(
+                "L'identifiant doit contenir 3 à 32 caractères. Le mot de passe doit contenir au moins 10 caractères."
+            )
+            .setView(form)
+            .setNegativeButton("ANNULER", null)
+            .setPositiveButton("CRÉER", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener {
+                    val username = usernameInput.text.toString()
+                        .trim().lowercase(Locale.ROOT)
+
+                    val password = passwordInput.text.toString()
+
+                    if (!username.matches(
+                            Regex("[a-z0-9_.-]{3,32}")
+                        )
+                    ) {
+                        usernameInput.error =
+                            "Identifiant invalide."
+                        return@setOnClickListener
+                    }
+
+                    if (password.length !in 10..128) {
+                        passwordInput.error =
+                            "10 à 128 caractères requis."
+                        return@setOnClickListener
+                    }
+
+                    dialog.dismiss()
+                    createClient(username, password)
+                }
+        }
+
+        dialog.show()
+    }
+
+    private fun createClient(
+        username: String,
+        password: String
+    ) {
+        setManagementEnabled(false)
+        statusText.text = "Création du compte client..."
+
+        executor.execute {
+            try {
+                val client = AdminAuthManager.createClient(
+                    this,
+                    username,
+                    password
+                )
+
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        "Compte ${client.username} créé avec succès.",
+                        Toast.LENGTH_LONG
+                    ).show()
+
+                    loadDashboardData()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusText.text =
+                        error.message ?: "Création du compte impossible."
+                    setManagementEnabled(true)
+                }
+            }
+        }
+    }
+
+    // LISTE ET ACTIONS CLIENTS
 
     private fun displayClients(clients: List<AdminClient>) {
         clientsContainer.removeAllViews()
@@ -469,64 +562,173 @@ class AdminActivity : Activity() {
         }
 
         clients.forEach { client ->
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                background = roundedBackground(
-                    Color.rgb(32, 27, 65),
-                    12
-                )
-            }
+            val card = createCard()
 
-            val username = TextView(this).apply {
-                text = client.username
-                textSize = 16f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.WHITE)
-            }
+            val username = createText(
+                client.username,
+                17f,
+                Color.WHITE,
+                true
+            )
 
-            val accountStatus = TextView(this).apply {
-                text = if (client.active) {
-                    "STATUT : ACTIF"
-                } else {
-                    "STATUT : SUSPENDU"
-                }
+            val accountStatus = createText(
+                if (client.active) "STATUT : ACTIF"
+                else "STATUT : SUSPENDU",
+                12f,
+                if (client.active) Color.rgb(80, 220, 150)
+                else Color.rgb(255, 100, 110),
+                true
+            )
 
-                textSize = 12f
-                setTextColor(
-                    if (client.active) {
-                        Color.rgb(80, 220, 150)
-                    } else {
-                        Color.rgb(255, 100, 110)
-                    }
-                )
-            }
-
-            val created = TextView(this).apply {
-                text = "Création : ${formatDate(client.createdAt)}"
-                textSize = 11f
-                setTextColor(Color.LTGRAY)
-            }
+            val created = createText(
+                "Création : ${formatDate(client.createdAt)}",
+                11f,
+                Color.LTGRAY
+            )
 
             card.addView(username)
             card.addView(accountStatus)
             card.addView(created)
+            card.addView(space(10))
 
-            clientsContainer.addView(card, params(0, 88))
-            clientsContainer.addView(space(8))
+            val statusButton = createButton(
+                if (client.active) "SUSPENDRE LE COMPTE"
+                else "RÉACTIVER LE COMPTE",
+                if (client.active) orangeColor else greenColor
+            ) {
+                confirmClientStatusChange(client)
+            }
+
+            card.addView(statusButton, params(0, 48))
+            card.addView(space(7))
+
+            val deleteButton = createButton(
+                "SUPPRIMER DÉFINITIVEMENT",
+                redColor
+            ) {
+                confirmClientDeletion(client)
+            }
+
+            card.addView(deleteButton, params(0, 48))
+
+            clientsContainer.addView(card, params(0, -2))
+            clientsContainer.addView(space(12))
         }
     }
 
-    private fun formatDate(timestamp: Long): String {
-        if (timestamp <= 0L) return "Date indisponible"
+    private fun confirmClientStatusChange(client: AdminClient) {
+        val activate = !client.active
 
-        return SimpleDateFormat(
-            "dd/MM/yyyy HH:mm",
-            Locale.getDefault()
-        ).format(Date(timestamp * 1000L))
+        AlertDialog.Builder(this)
+            .setTitle(
+                if (activate) "Réactiver le compte"
+                else "Suspendre le compte"
+            )
+            .setMessage(
+                if (activate) {
+                    "Voulez-vous réactiver le compte ${client.username} ?"
+                } else {
+                    "Suspendre ${client.username} ? Ses sessions d'accès seront révoquées."
+                }
+            )
+            .setNegativeButton("ANNULER", null)
+            .setPositiveButton(
+                if (activate) "RÉACTIVER" else "SUSPENDRE"
+            ) { _, _ ->
+                changeClientStatus(client, activate)
+            }
+            .show()
     }
 
-    // DÉCONNEXION
+    private fun changeClientStatus(
+        client: AdminClient,
+        active: Boolean
+    ) {
+        setManagementEnabled(false)
+
+        statusText.text = if (active) {
+            "Réactivation du compte..."
+        } else {
+            "Suspension du compte..."
+        }
+
+        executor.execute {
+            try {
+                AdminAuthManager.setClientActive(
+                    this,
+                    client.id,
+                    active
+                )
+
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        if (active) "Compte réactivé."
+                        else "Compte suspendu.",
+                        Toast.LENGTH_LONG
+                    ).show()
+
+                    loadDashboardData()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusText.text =
+                        error.message ?: "Modification impossible."
+                    setManagementEnabled(true)
+                }
+            }
+        }
+    }
+
+    private fun confirmClientDeletion(client: AdminClient) {
+        AlertDialog.Builder(this)
+            .setTitle("Suppression définitive")
+            .setMessage(
+                "Attention : le compte ${client.username}, ses abonnements et ses configurations seront supprimés définitivement. Cette action est irréversible."
+            )
+            .setNegativeButton("ANNULER", null)
+            .setPositiveButton("SUPPRIMER") { _, _ ->
+                deleteClient(client)
+            }
+            .show()
+    }
+
+    private fun deleteClient(client: AdminClient) {
+        setManagementEnabled(false)
+        statusText.text = "Suppression du compte client..."
+
+        executor.execute {
+            try {
+                AdminAuthManager.deleteClient(
+                    this,
+                    client.id
+                )
+
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        "Compte ${client.username} supprimé.",
+                        Toast.LENGTH_LONG
+                    ).show()
+
+                    loadDashboardData()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusText.text =
+                        error.message ?: "Suppression impossible."
+                    setManagementEnabled(true)
+                }
+            }
+        }
+    }
+
+    private fun setManagementEnabled(enabled: Boolean) {
+        refreshButton.isEnabled = enabled
+        createClientButton.isEnabled = enabled
+    }
+
+    // DÉCONNEXION ADMINISTRATEUR
 
     private fun confirmLogout() {
         AlertDialog.Builder(this)
@@ -577,6 +779,32 @@ class AdminActivity : Activity() {
     }
 
     // COMPOSANTS GRAPHIQUES
+
+    private fun createCard(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = roundedBackground(
+                Color.rgb(35, 29, 65),
+                12
+            )
+        }
+    }
+
+    private fun createText(
+        value: String,
+        size: Float,
+        color: Int,
+        bold: Boolean = false
+    ): TextView {
+        return TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(3), 0, dp(3))
+        }
+    }
 
     private fun statisticCard(
         value: String,
@@ -630,6 +858,15 @@ class AdminActivity : Activity() {
             setColor(color)
             cornerRadius = dp(radius).toFloat()
         }
+    }
+
+    private fun formatDate(timestamp: Long): String {
+        if (timestamp <= 0L) return "Date indisponible"
+
+        return SimpleDateFormat(
+            "dd/MM/yyyy HH:mm",
+            Locale.getDefault()
+        ).format(Date(timestamp * 1000L))
     }
 
     private fun params(
