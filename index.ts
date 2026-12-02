@@ -1853,7 +1853,7 @@ if (
       }
     }
 
-    // ADMIN ONLINE CLIENTS
+    // ADMIN ONLINE CLIENTS - REAL CLIENT PRESENCE
     if (
       request.method === "GET" &&
       url.pathname === "/admin/clients/online"
@@ -1863,31 +1863,94 @@ if (
 
       try {
         const now = Math.floor(Date.now() / 1000);
-        const onlineSince = now - 90;
+
+        // Activité récente : 45 secondes.
+        const activeSince = now - 45;
+
+        // Présence inactive : jusqu'à 180 secondes.
+        const idleSince = now - 180;
 
         const result = await env.DB.prepare(
           `SELECT
-             s.id AS session_id,
-             s.client_id,
+             c.id AS client_id,
              c.username,
-             s.connected_at,
-             s.last_seen_at
-           FROM client_sessions s
-           INNER JOIN clients c ON c.id = s.client_id
-           WHERE s.revoked = 0
-             AND s.last_seen_at >= ?
-             AND c.active = 1
-           ORDER BY s.last_seen_at DESC`
+             c.active AS account_active,
+             s.id AS session_id,
+             s.created_at AS connected_at,
+             s.last_seen_at,
+             CASE
+               WHEN c.active != 1 THEN 'disabled'
+               WHEN s.id IS NULL THEN 'offline'
+               WHEN s.last_seen_at >= ? THEN 'active'
+               WHEN s.last_seen_at >= ? THEN 'idle'
+               ELSE 'offline'
+             END AS presence_status
+           FROM clients c
+           LEFT JOIN client_auth_sessions s
+             ON s.id = (
+               SELECT auth.id
+               FROM client_auth_sessions auth
+               WHERE auth.client_id = c.id
+                 AND auth.revoked = 0
+                 AND auth.expires_at > ?
+               ORDER BY auth.last_seen_at DESC
+               LIMIT 1
+             )
+           ORDER BY
+             CASE
+               WHEN s.last_seen_at >= ? THEN 0
+               WHEN s.last_seen_at >= ? THEN 1
+               ELSE 2
+             END,
+             c.username COLLATE NOCASE ASC`
         )
-          .bind(onlineSince)
-          .all();
+          .bind(
+            activeSince,
+            idleSince,
+            now,
+            activeSince,
+            idleSince
+          )
+          .all<{
+            client_id: string;
+            username: string;
+            account_active: number;
+            session_id: string | null;
+            connected_at: number | null;
+            last_seen_at: number | null;
+            presence_status: string;
+          }>();
+
+        const clients = result.results;
+
+        const activeCount = clients.filter(
+          client => client.presence_status === "active"
+        ).length;
+
+        const idleCount = clients.filter(
+          client => client.presence_status === "idle"
+        ).length;
+
+        const offlineCount = clients.filter(
+          client =>
+            client.presence_status === "offline" ||
+            client.presence_status === "disabled"
+        ).length;
 
         return json({
           status: "ok",
-          online_count: result.results.length,
-          online_since: onlineSince,
-          clients: result.results,
+          online_count: activeCount + idleCount,
+          active_count: activeCount,
+          idle_count: idleCount,
+          offline_count: offlineCount,
+          server_time: now,
+          thresholds: {
+            active_seconds: 45,
+            idle_seconds: 180,
+          },
+          clients,
         });
+
       } catch (error) {
         console.error("ONLINE_CLIENTS_ERROR:", error);
 
