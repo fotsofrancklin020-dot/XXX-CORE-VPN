@@ -453,14 +453,14 @@ class AdminActivity : Activity() {
 
         val usernameInput = EditText(this).apply {
             hint = "Identifiant (ex. client01)"
-            singleLine = true
+            setSingleLine(true)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
         }
 
         val passwordInput = EditText(this).apply {
             hint = "Mot de passe (10 caractères minimum)"
-            singleLine = true
+            setSingleLine(true)
             inputType = 129
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
