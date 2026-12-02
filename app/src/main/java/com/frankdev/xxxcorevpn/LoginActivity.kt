@@ -12,7 +12,6 @@ import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.view.WindowManager
 import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.EditText
@@ -29,14 +28,44 @@ class LoginActivity : Activity() {
     private val bootHandler = Handler(Looper.getMainLooper())
 
     private var bootAnimator: ObjectAnimator? = null
+    private var bootLoadingText: TextView? = null
+    private var bootStepIndex = 0
 
     private lateinit var usernameInput: EditText
     private lateinit var passwordInput: EditText
     private lateinit var loginButton: Button
     private lateinit var statusText: TextView
 
+    private val bootMessages = arrayOf(
+        "INITIALISATION DU SYSTÈME...",
+        "CHARGEMENT DE L'INTERFACE...",
+        "CHARGEMENT DU MOTEUR VPN...",
+        "MISE EN PLACE DU PATCH DE SÉCURITÉ...",
+        "PRÉPARATION DU TUNNEL SÉCURISÉ...",
+        "CHARGEMENT DES PROTOCOLES...",
+        "CHARGEMENT DES PROFILS DE CONNEXION...",
+        "VÉRIFICATION DU SERVICE CLIENT...",
+        "INITIALISATION TERMINÉE — BIENVENUE CHER CLIENT"
+    )
+
+    private val bootStepRunnable = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+
+            if (bootStepIndex < bootMessages.size) {
+                bootLoadingText?.text = bootMessages[bootStepIndex]
+                bootStepIndex++
+
+                if (bootStepIndex < bootMessages.size) {
+                    bootHandler.postDelayed(this, 2200L)
+                }
+            }
+        }
+    }
+
     private val bootRunnable = Runnable {
         if (!isFinishing && !isDestroyed) {
+            bootHandler.removeCallbacks(bootStepRunnable)
             buildLoginScreen()
             checkExistingSession()
         }
@@ -49,7 +78,12 @@ class LoginActivity : Activity() {
         window.navigationBarColor = Color.rgb(5, 5, 22)
 
         showBootScreen()
-        bootHandler.postDelayed(bootRunnable, 2400L)
+
+        bootStepIndex = 0
+        bootHandler.post(bootStepRunnable)
+
+        // Durée totale du boot : 20 secondes
+        bootHandler.postDelayed(bootRunnable, 20000L)
     }
 
     // ==============================
@@ -136,8 +170,8 @@ class LoginActivity : Activity() {
             }
         }
 
-        val loading = TextView(this).apply {
-            text = "INITIALISATION DU SYSTÈME..."
+        bootLoadingText = TextView(this).apply {
+            text = bootMessages.first()
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(180, 170, 255))
@@ -151,15 +185,23 @@ class LoginActivity : Activity() {
             setTextColor(Color.rgb(255, 90, 220))
         }
 
+        val copyright = TextView(this).apply {
+            text = "© 2026 FRANKDEV. ALL RIGHTS RESERVED."
+            textSize = 10f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(150, 140, 190))
+        }
+
         root.addView(symbol, params(0, 110))
         root.addView(logo, params(0, 55))
         root.addView(subtitle, params(0, 35))
         root.addView(space(18))
         root.addView(description, params(0, 30))
         root.addView(progress)
-        root.addView(loading, params(0, 30))
+        root.addView(bootLoadingText, params(0, 30))
         root.addView(space(45))
         root.addView(brand, params(0, 35))
+        root.addView(copyright, params(0, 25))
 
         setContentView(root)
 
@@ -249,6 +291,13 @@ class LoginActivity : Activity() {
             gravity = Gravity.CENTER
         }
 
+        val copyright = TextView(this).apply {
+            text = "© 2026 FRANKDEV. ALL RIGHTS RESERVED."
+            textSize = 10f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(150, 140, 190))
+        }
+
         root.addView(logo, params(0, 55))
         root.addView(brand, params(0, 35))
         root.addView(space(35))
@@ -261,6 +310,8 @@ class LoginActivity : Activity() {
         root.addView(loginButton, params(0, 55))
         root.addView(space(18))
         root.addView(statusText, params(0, 60))
+        root.addView(space(12))
+        root.addView(copyright, params(0, 30))
 
         setContentView(scroll)
     }
@@ -406,6 +457,8 @@ class LoginActivity : Activity() {
 
     override fun onDestroy() {
         bootHandler.removeCallbacks(bootRunnable)
+        bootHandler.removeCallbacks(bootStepRunnable)
+        bootLoadingText = null
         bootAnimator?.cancel()
         executor.shutdownNow()
         super.onDestroy()
