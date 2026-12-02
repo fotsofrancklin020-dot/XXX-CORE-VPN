@@ -416,10 +416,10 @@ class MainActivity : Activity() {
             )
 
             addView(
-                engineLogView,
-                ScrollView.LayoutParams(
-                    ScrollView.LayoutParams.MATCH_PARENT,
-                    ScrollView.LayoutParams.WRAP_CONTENT
+    engineLogView,
+    android.widget.FrameLayout.LayoutParams(
+        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+        android.widget.FrameLayout.LayoutParams.WRAP_CONTENT
                 )
             )
         }
