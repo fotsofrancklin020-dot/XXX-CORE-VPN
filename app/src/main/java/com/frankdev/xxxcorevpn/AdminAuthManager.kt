@@ -99,10 +99,11 @@ object AdminAuthManager {
     // CLIENT LIST
 
     fun getClients(context: Context): List<AdminClient> {
-        val token = requireToken(context)
-
         val response = request(
-            "/admin/clients", "GET", null, token
+            "/admin/clients",
+            "GET",
+            null,
+            requireToken(context)
         )
 
         val array = response.optJSONArray("clients")
@@ -124,6 +125,87 @@ object AdminAuthManager {
         }
 
         return clients
+    }
+
+    // CREATE CLIENT
+
+    fun createClient(
+        context: Context,
+        username: String,
+        password: String
+    ): AdminClient {
+        val cleanUsername = username.trim().lowercase()
+
+        require(cleanUsername.matches(
+            Regex("[a-z0-9_.-]{3,32}")
+        )) {
+            "Identifiant invalide : 3 à 32 caractères, lettres minuscules, chiffres, point, tiret ou underscore."
+        }
+
+        require(password.length in 10..128) {
+            "Le mot de passe doit contenir entre 10 et 128 caractères."
+        }
+
+        val body = JSONObject().apply {
+            put("username", cleanUsername)
+            put("password", password)
+        }
+
+        val response = request(
+            "/admin/clients",
+            "POST",
+            body,
+            requireToken(context)
+        )
+
+        val client = response.optJSONObject("client")
+            ?: throw IllegalStateException(
+                "Le serveur n'a pas retourné le compte créé."
+            )
+
+        return AdminClient(
+            id = client.optString("id"),
+            username = client.optString("username"),
+            active = client.optBoolean("active", true),
+            createdAt = client.optLong("created_at")
+        )
+    }
+
+    // ENABLE / DISABLE CLIENT
+
+    fun setClientActive(
+        context: Context,
+        clientId: String,
+        active: Boolean
+    ) {
+        validateId(clientId)
+
+        val body = JSONObject().apply {
+            put("active", active)
+        }
+
+        request(
+            "/admin/clients/$clientId/status",
+            "PATCH",
+            body,
+            requireToken(context)
+        )
+    }
+
+    // PERMANENT CLIENT DELETE
+
+    fun deleteClient(
+        context: Context,
+        clientId: String
+    ) {
+        validateId(clientId)
+
+        request(
+            "/admin/clients/$clientId",
+            "DELETE",
+            null,
+            requireToken(context)
+        )
     }
 
     // ONLINE CLIENTS
@@ -178,7 +260,7 @@ object AdminAuthManager {
         context: Context,
         requestId: String
     ) {
-        validateRequestId(requestId)
+        validateId(requestId)
 
         request(
             "/admin/registration-requests/$requestId/approve",
@@ -194,7 +276,7 @@ object AdminAuthManager {
         context: Context,
         requestId: String
     ) {
-        validateRequestId(requestId)
+        validateId(requestId)
 
         request(
             "/admin/registration-requests/$requestId/reject",
@@ -204,11 +286,17 @@ object AdminAuthManager {
         )
     }
 
-    private fun validateRequestId(requestId: String) {
-        require(requestId.matches(
-            Regex("[a-fA-F0-9-]{36}")
+    // UUID VALIDATION
+
+    private fun validateId(id: String) {
+        require(id.matches(
+            Regex(
+                "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-" +
+                    "[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-" +
+                    "[a-fA-F0-9]{12}"
+            )
         )) {
-            "Identifiant de demande invalide."
+            "Identifiant client invalide."
         }
     }
 
