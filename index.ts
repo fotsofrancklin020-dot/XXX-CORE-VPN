@@ -2048,6 +2048,15 @@ if (
         }
 
         const results = await env.DB.batch([
+          // Révoquer les sessions Android actuelles
+          env.DB.prepare(
+            `UPDATE client_auth_sessions
+             SET revoked = 1
+             WHERE client_id = ?
+               AND revoked = 0`
+          ).bind(clientId),
+
+          // Révoquer les anciennes sessions VPN
           env.DB.prepare(
             `UPDATE client_sessions
              SET revoked = 1,
@@ -2081,6 +2090,12 @@ if (
              WHERE client_id = ?`
           ).bind(clientId),
 
+          // Supprimer les sessions Android révoquées
+          env.DB.prepare(
+            `DELETE FROM client_auth_sessions
+             WHERE client_id = ?`
+          ).bind(clientId),
+
           env.DB.prepare(
             `DELETE FROM clients
              WHERE id = ?`
@@ -2098,7 +2113,7 @@ if (
           ),
         ]);
 
-        if (results[6].meta.changes === 0) {
+        if (results[8].meta.changes === 0) {
           return json({
             error: "Client deletion failed",
           }, 409);
@@ -2109,7 +2124,8 @@ if (
           client_id: clientId,
           username: client.username,
           deleted_at: now,
-          sessions_revoked: true,
+          auth_sessions_revoked: results[0].meta.changes,
+          vpn_sessions_revoked: results[1].meta.changes,
           configurations_deleted: true,
           protocol_configs_deleted: true,
           subscriptions_deleted: true,
@@ -2155,8 +2171,6 @@ if (
       const now = Math.floor(Date.now() / 1000);
 
       try {
-        // Modification du statut, révocation des sessions
-        // et journalisation dans une transaction D1.
         const statements = [
           env.DB.prepare(
             `UPDATE clients
@@ -2166,6 +2180,17 @@ if (
         ];
 
         if (!active) {
+          // Révoquer les sessions Android actuelles
+          statements.push(
+            env.DB.prepare(
+              `UPDATE client_auth_sessions
+               SET revoked = 1
+               WHERE client_id = ?
+                 AND revoked = 0`
+            ).bind(clientId)
+          );
+
+          // Révoquer également les anciennes sessions VPN
           statements.push(
             env.DB.prepare(
               `UPDATE client_sessions
@@ -2200,17 +2225,18 @@ if (
           return json({ error: "Client not found" }, 404);
         }
 
-        const revokedSessionCount = !active
-          ? results[1].meta.changes
-          : 0;
-
         return json({
           status: "updated",
           client: {
             id: clientId,
             active,
           },
-          revoked_session_count: revokedSessionCount,
+          revoked_auth_session_count: !active
+            ? results[1].meta.changes
+            : 0,
+          revoked_vpn_session_count: !active
+            ? results[2].meta.changes
+            : 0,
         });
       } catch (error) {
         console.error("CLIENT_STATUS_UPDATE_ERROR:", error);
@@ -2220,7 +2246,6 @@ if (
         }, 500);
       }
     }
-
 
     // ADMIN CLIENT SUBSCRIPTION MANAGEMENT
     const subscriptionMatch = url.pathname.match(
