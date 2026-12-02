@@ -28,6 +28,10 @@
         </activity>
 
         <activity
+            android:name=".AdminActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="false" />
 
