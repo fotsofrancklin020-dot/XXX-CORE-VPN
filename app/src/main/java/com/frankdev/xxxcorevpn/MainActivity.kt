@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private var pendingExportContent: String? = null
     private var vpnButton: Button? = null
     private var vpnEngineActive = false
+    private var vpnStartRequested = false
     private var currentUploadRate = 0L
     private var currentDownloadRate = 0L
 
@@ -62,8 +63,9 @@ class MainActivity : Activity() {
                             }
                         }
                         vpnEngineActive = connected
+                        vpnStartRequested = false
                         if (::status.isInitialized) {
-                            status.text = if (connected) "VPN connecté" else "VPN déconnecté"
+                            status.text = if (connected) "Moteur VPN actif · vérification du trafic" else "VPN déconnecté"
                         }
                         updateConnectionButton()
                     }
@@ -132,13 +134,15 @@ class MainActivity : Activity() {
 
     private fun updateConnectionButton() {
         val button = vpnButton ?: return
+        val realTraffic = vpnEngineActive && currentUploadRate + currentDownloadRate > 0L
+        val canStop = vpnEngineActive || vpnStartRequested
         button.text = when {
-            vpnEngineActive && currentUploadRate + currentDownloadRate > 0L -> "CONNECTED\n\nSTOP"
-            vpnEngineActive -> "CONNECTED\nWAITING FOR TRAFFIC\nSTOP"
+            realTraffic -> "CONNECTED\n\nSTOP"
+            canStop -> "RECONNECTION\n\nSTOP"
             else -> "CONNECTION\n\nRECONNECTION"
         }
-        button.contentDescription = if (vpnEngineActive) {
-            "VPN connecté. Appuyer pour arrêter."
+        button.contentDescription = if (canStop) {
+            "Moteur VPN démarré ou en cours de démarrage. Appuyer pour arrêter."
         } else {
             "VPN déconnecté. Appuyer pour se connecter."
         }
@@ -146,8 +150,8 @@ class MainActivity : Activity() {
             shape = android.graphics.drawable.GradientDrawable.OVAL
             setColor(
                 when {
-                    vpnEngineActive && currentUploadRate + currentDownloadRate > 0L -> android.graphics.Color.rgb(15, 145, 105)
-                    vpnEngineActive -> android.graphics.Color.rgb(145, 105, 25)
+                    realTraffic -> android.graphics.Color.rgb(15, 145, 105)
+                    canStop -> android.graphics.Color.rgb(145, 75, 175)
                     else -> android.graphics.Color.rgb(0, 115, 190)
                 }
             )
@@ -500,6 +504,16 @@ class MainActivity : Activity() {
         addDrawerOption("Optimize Battery", android.R.drawable.ic_menu_manage)
         addDrawerOption("About Info", android.R.drawable.ic_menu_info_details)
 
+        val drawerReturnButton = Button(this).apply {
+            text = "‹  RETOUR"
+            styleDrawerButton(this, android.R.drawable.ic_media_previous)
+            setOnClickListener {
+                drawerScrollView?.visibility = View.GONE
+                returnToPreviousSection()
+            }
+        }
+        drawerLayout.addView(drawerReturnButton)
+
         // DRAWER SCROLL
         val drawerScrollView = ScrollView(this).apply {
             isFillViewport = true
@@ -690,9 +704,12 @@ class MainActivity : Activity() {
             text = "CONNECTION\n\nRECONNECTION"
 
             setOnClickListener {
-                if (vpnEngineActive) {
+                if (vpnEngineActive || vpnStartRequested) {
                     text = "STOPPING..."
                     vpnEngineActive = false
+                    vpnStartRequested = false
+                    currentUploadRate = 0L
+                    currentDownloadRate = 0L
 
                     clearEngineLogs()
 
@@ -709,7 +726,9 @@ class MainActivity : Activity() {
                     updateConnectionButton()
 
                 } else {
-                    text = "CONNECTION..."
+                    vpnStartRequested = true
+                    updateConnectionButton()
+                    status.text = "Demande de connexion VPN..."
                     val vpnIntent =
                         VpnService.prepare(this@MainActivity)
 
@@ -778,7 +797,6 @@ class MainActivity : Activity() {
         layout.addView(tabs)
         layout.addView(status)
         layout.addView(protocolView)
-        layout.addView(deviceInfoView)
         layout.addView(connectButton, LinearLayout.LayoutParams(
             (190 * resources.displayMetrics.density).toInt(),
             (190 * resources.displayMetrics.density).toInt()
@@ -806,7 +824,11 @@ class MainActivity : Activity() {
         engineLogView.apply {
             typeface = android.graphics.Typeface.MONOSPACE
             setTextColor(android.graphics.Color.rgb(110, 255, 190))
-            text = "XXX-CORE VPN · JOURNAUX\nEn attente des événements du moteur..."
+            text = "APPAREIL : ${Build.MANUFACTURER} ${Build.MODEL}\n" +
+                "ANDROID : ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
+                "XXX-CORE VPN : v$appVersion\n" +
+                "────────────────────────\n" +
+                "XXX-CORE VPN · JOURNAUX\nEn attente des événements du moteur..."
         }
         engineLogScroll.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         logsCard.addView(engineLogTitle)
