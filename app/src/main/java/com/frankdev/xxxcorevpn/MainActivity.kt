@@ -83,12 +83,12 @@ class MainActivity : Activity() {
     ) {
         runOnUiThread {
             if (!::uploadTrafficView.isInitialized) return@runOnUiThread
-            uploadTrafficView.text = "Envoyées : \${formatTrafficBytes(upload)}"
-            downloadTrafficView.text = "Reçues : \${formatTrafficBytes(download)}"
-            totalTrafficView.text = "Total consommé : \${formatTrafficBytes(upload + download)}"
+            uploadTrafficView.text = "Envoyées : ${formatTrafficBytes(upload)}"
+            downloadTrafficView.text = "Reçues : ${formatTrafficBytes(download)}"
+            totalTrafficView.text = "Total consommé : ${formatTrafficBytes(upload + download)}"
             trafficRateView.text = when {
                 !available -> "Débit : statistiques indisponibles"
-                active -> "Débit : ↑ \${formatTrafficBytes(uploadRate)}/s  ↓ \${formatTrafficBytes(downloadRate)}/s"
+                active -> "Débit : ↑ ${formatTrafficBytes(uploadRate)}/s  ↓ ${formatTrafficBytes(downloadRate)}/s"
                 else -> "Débit : VPN déconnecté"
             }
         }
@@ -442,19 +442,19 @@ class MainActivity : Activity() {
 
         val trafficPrefs = getSharedPreferences("xxx_core_traffic", MODE_PRIVATE)
         uploadTrafficView = TextView(this).apply {
-            text = "Envoyées : \${formatTrafficBytes(trafficPrefs.getLong("total_upload", 0L))}"
+            text = "Envoyées : ${formatTrafficBytes(trafficPrefs.getLong("total_upload", 0L))}"
             textSize = 14f
             setTextColor(textColor)
         }
         downloadTrafficView = TextView(this).apply {
-            text = "Reçues : \${formatTrafficBytes(trafficPrefs.getLong("total_download", 0L))}"
+            text = "Reçues : ${formatTrafficBytes(trafficPrefs.getLong("total_download", 0L))}"
             textSize = 14f
             setTextColor(textColor)
         }
         totalTrafficView = TextView(this).apply {
             val total = trafficPrefs.getLong("total_upload", 0L) +
                 trafficPrefs.getLong("total_download", 0L)
-            text = "Total consommé : \${formatTrafficBytes(total)}"
+            text = "Total consommé : ${formatTrafficBytes(total)}"
             textSize = 15f
             setTextColor(accentColor)
         }
