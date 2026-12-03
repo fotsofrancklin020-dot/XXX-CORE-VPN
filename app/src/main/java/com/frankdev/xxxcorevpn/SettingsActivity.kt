@@ -67,6 +67,12 @@ class SettingsActivity : Activity() {
 
         layout.addView(title)
 
+        val backButton = Button(this).apply {
+            text = "‹  RETOUR AU TABLEAU DE BORD"
+            setOnClickListener { finish() }
+        }
+        layout.addView(backButton)
+
         options.forEach { option ->
             val button = Button(this).apply {
                 text = option
@@ -87,6 +93,11 @@ class SettingsActivity : Activity() {
 
         setContentView(scrollView)
         applySelectedTheme(layout, title)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        finish()
     }
 
     private fun showThemeSelector() {
