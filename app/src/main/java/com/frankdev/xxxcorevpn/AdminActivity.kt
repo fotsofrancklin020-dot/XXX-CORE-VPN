@@ -87,6 +87,11 @@ class AdminActivity : Activity() {
         header.addView(logo, params(0, 48))
         header.addView(subtitle, params(0, 30))
         header.addView(adminTitle, params(0, 45))
+
+        val backButton = createButton("‹  RETOUR AUX ACCÈS", purpleColor) {
+            returnToAccessSelector()
+        }
+        header.addView(backButton, params(0, 48))
         root.addView(header)
 
         val scroll = ScrollView(this).apply {
@@ -142,7 +147,7 @@ class AdminActivity : Activity() {
             "OUVRIR L'ESPACE VPN CLIENT",
             purpleColor
         ) {
-            startActivity(Intent(this, MainActivity::class.java))
+            startActivity(Intent(this, MainActivity::class.java).putExtra("from_admin", true))
         }
         contentLayout.addView(vpnButton, params(0, 54))
         contentLayout.addView(space(22))
@@ -760,6 +765,19 @@ class AdminActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun returnToAccessSelector() {
+        val intent = Intent(this, LoginActivity::class.java).apply {
+            putExtra("show_access_selector", true)
+        }
+        startActivity(intent)
+        finish()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        returnToAccessSelector()
     }
 
     private fun returnToLogin(message: String) {
