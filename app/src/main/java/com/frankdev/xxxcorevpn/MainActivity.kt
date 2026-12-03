@@ -339,8 +339,8 @@ class MainActivity : Activity() {
             }
 
             1 -> {
-                backgroundColor = android.graphics.Color.rgb(18, 18, 24)
-                accentColor = android.graphics.Color.rgb(190, 120, 255)
+                backgroundColor = android.graphics.Color.rgb(9, 16, 29)
+                accentColor = android.graphics.Color.rgb(0, 205, 220)
                 textColor = android.graphics.Color.WHITE
             }
 
@@ -560,12 +560,12 @@ class MainActivity : Activity() {
         // TITLE
         val title = TextView(this).apply {
             text = "XXX-CORE VPN"
-            textSize = 29f
+            textSize = 27f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setTextColor(accentColor)
-            setShadowLayer(10f, 0f, 0f, android.graphics.Color.rgb(0, 190, 255))
-            setPadding(0, 12, 0, 4)
+            setTextColor(android.graphics.Color.WHITE)
+            setShadowLayer(12f, 0f, 0f, accentColor)
+            setPadding(0, 12, 0, 10)
         }
 
         // VPN STATUS
@@ -614,7 +614,7 @@ class MainActivity : Activity() {
         // STATISTIQUES DE TRAFIC
         val trafficTitle = TextView(this).apply {
             text = "STATISTIQUES DU TRAFIC"
-            textSize = 18f
+            textSize = 16f
             gravity = Gravity.CENTER
             setTextColor(accentColor)
             setPadding(0, 20, 0, 10)
@@ -744,12 +744,49 @@ class MainActivity : Activity() {
             }
         }
 
+        // NAVIGATION TABS - HOME / LOGS
+        val tabs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(4, 4, 4, 4)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(20, 31, 49))
+                cornerRadius = 18f
+            }
+        }
+        fun makeTab(label: String): Button = Button(this).apply {
+            text = label
+            textSize = 13f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(android.graphics.Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(0, 145, 170))
+                cornerRadius = 14f
+            }
+            isAllCaps = false
+        }
+        val homeTab = makeTab("ACCUEIL")
+        val logsTab = makeTab("JOURNAUX")
+        tabs.addView(homeTab, LinearLayout.LayoutParams(0, (44 * resources.displayMetrics.density).toInt(), 1f).apply {
+            marginEnd = 6
+        })
+        tabs.addView(logsTab, LinearLayout.LayoutParams(0, (44 * resources.displayMetrics.density).toInt(), 1f))
+
         // DASHBOARD ELEMENTS
         layout.addView(topBar)
         layout.addView(title)
+        layout.addView(tabs)
         layout.addView(status)
         layout.addView(protocolView)
         layout.addView(deviceInfoView)
+        layout.addView(connectButton, LinearLayout.LayoutParams(
+            (190 * resources.displayMetrics.density).toInt(),
+            (190 * resources.displayMetrics.density).toInt()
+        ).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = (14 * resources.displayMetrics.density).toInt()
+            bottomMargin = (14 * resources.displayMetrics.density).toInt()
+        })
 
         layout.addView(trafficTitle)
         layout.addView(uploadTrafficView)
@@ -779,6 +816,27 @@ class MainActivity : Activity() {
         ))
         logsCard.addView(clearLogsButton)
         layout.addView(logsCard)
+        logsCard.visibility = View.GONE
+
+        val homeViews = listOf(
+            status, protocolView, deviceInfoView, connectButton,
+            trafficTitle, uploadTrafficView, downloadTrafficView,
+            totalTrafficView, trafficRateView, settingsButton
+        )
+        homeTab.setOnClickListener {
+            homeViews.forEach { it.visibility = View.VISIBLE }
+            logsCard.visibility = View.GONE
+            homeTab.alpha = 1f
+            logsTab.alpha = 0.65f
+        }
+        logsTab.setOnClickListener {
+            homeViews.forEach { it.visibility = View.GONE }
+            logsCard.visibility = View.VISIBLE
+            homeTab.alpha = 0.65f
+            logsTab.alpha = 1f
+        }
+        homeTab.alpha = 1f
+        logsTab.alpha = 0.65f
 
         layout.addView(settingsButton)
 
@@ -824,11 +882,14 @@ class MainActivity : Activity() {
 
         styleDashboardButton(clearLogsButton, android.graphics.Color.rgb(55, 48, 82))
         connectButton.apply {
-            textSize = 18f
+            textSize = 15f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(android.graphics.Color.WHITE)
             isAllCaps = false
-            elevation = 14f
+            elevation = 18f
+            minimumWidth = 0
+            minimumHeight = 0
+            setPadding(12, 12, 12, 12)
         }
         styleDashboardButton(settingsButton, android.graphics.Color.rgb(105, 55, 175))
         communityButton.elevation = 8f
