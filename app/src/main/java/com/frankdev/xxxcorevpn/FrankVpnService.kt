@@ -10,6 +10,8 @@ import android.net.IpPrefix
 import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -40,6 +42,18 @@ class FrankVpnService : VpnService() {
         const val EXTRA_LOG_LEVEL = "log_level"
         const val EXTRA_LOG_MESSAGE = "log_message"
 
+        const val ACTION_TRAFFIC_STATS = "com.frankdev.xxxcorevpn.TRAFFIC_STATS"
+        const val EXTRA_UPLOAD_TOTAL = "upload_total"
+        const val EXTRA_DOWNLOAD_TOTAL = "download_total"
+        const val EXTRA_UPLOAD_RATE = "upload_rate"
+        const val EXTRA_DOWNLOAD_RATE = "download_rate"
+        const val EXTRA_TRAFFIC_AVAILABLE = "traffic_available"
+        const val EXTRA_VPN_ACTIVE = "vpn_active"
+
+        private const val TRAFFIC_PREFS = "xxx_core_traffic"
+        private const val PREF_TOTAL_UPLOAD = "total_upload"
+        private const val PREF_TOTAL_DOWNLOAD = "total_download"
+
         private const val CHANNEL_ID = "xxxcore_vpn_channel"
         private const val NOTIFICATION_ID = 1001
         private const val TAG = "XXXCORE-VPN"
@@ -50,6 +64,17 @@ class FrankVpnService : VpnService() {
     private var connection: ParcelFileDescriptor? = null
     private var instance: Instance? = null
     private var starting = false
+
+    private val trafficHandler = Handler(Looper.getMainLooper())
+    private var trafficInstance: Instance? = null
+    private var trafficBaseUpload = 0L
+    private var trafficBaseDownload = 0L
+    @Volatile
+    private var trafficMonitoring = false
+
+    private val trafficPoll = object : Runnable {
+        override fun run() { collectTrafficStats() }
+    }
 
     @Volatile
     private var activeLogSession = 0L
@@ -191,6 +216,7 @@ class FrankVpnService : VpnService() {
                 Log.i(TAG, "Étape 7 terminée : moteur démarré")
 
                 instance = engine
+                startTrafficMonitoring(engine)
 
                 // Démarrage automatique de la présence client.
                 ClientPresenceHeartbeat.start(this)
@@ -214,6 +240,99 @@ class FrankVpnService : VpnService() {
             starting = false
             Log.i(TAG, "Fin de la procédure de démarrage")
         }
+    }
+
+    private fun startTrafficMonitoring(engine: Instance) {
+        val prefs = getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE)
+        trafficBaseUpload = prefs.getLong(PREF_TOTAL_UPLOAD, 0L).coerceAtLeast(0L)
+        trafficBaseDownload = prefs.getLong(PREF_TOTAL_DOWNLOAD, 0L).coerceAtLeast(0L)
+        trafficInstance = engine
+        trafficMonitoring = true
+        trafficHandler.removeCallbacks(trafficPoll)
+        Log.i(TAG, "Compteurs de trafic ThroneCore activés")
+        collectTrafficStats()
+    }
+
+    private fun collectTrafficStats() {
+        if (!trafficMonitoring) return
+        val engine = trafficInstance ?: return
+
+        try {
+            val snapshot = engine.status()
+            if (snapshot.getTrafficAvailable()) {
+                val uploadTotal = (trafficBaseUpload + snapshot.getUplinkTotal()).coerceAtLeast(0L)
+                val downloadTotal = (trafficBaseDownload + snapshot.getDownlinkTotal()).coerceAtLeast(0L)
+                getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE).edit()
+                    .putLong(PREF_TOTAL_UPLOAD, uploadTotal)
+                    .putLong(PREF_TOTAL_DOWNLOAD, downloadTotal)
+                    .apply()
+                broadcastTrafficStats(uploadTotal, downloadTotal,
+                    snapshot.getUplink().coerceAtLeast(0L),
+                    snapshot.getDownlink().coerceAtLeast(0L), true, true)
+            } else {
+                broadcastTrafficStats(trafficBaseUpload, trafficBaseDownload, 0L, 0L, false, true)
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "Lecture des statistiques ThroneCore impossible", e)
+            broadcastTrafficStats(trafficBaseUpload, trafficBaseDownload, 0L, 0L, false, true)
+        }
+
+        if (trafficMonitoring) trafficHandler.postDelayed(trafficPoll, 1000L)
+    }
+
+    private fun broadcastTrafficStats(
+        uploadTotal: Long,
+        downloadTotal: Long,
+        uploadRate: Long,
+        downloadRate: Long,
+        available: Boolean,
+        active: Boolean
+    ) {
+        val intent = Intent(ACTION_TRAFFIC_STATS).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_UPLOAD_TOTAL, uploadTotal)
+            putExtra(EXTRA_DOWNLOAD_TOTAL, downloadTotal)
+            putExtra(EXTRA_UPLOAD_RATE, uploadRate)
+            putExtra(EXTRA_DOWNLOAD_RATE, downloadRate)
+            putExtra(EXTRA_TRAFFIC_AVAILABLE, available)
+            putExtra(EXTRA_VPN_ACTIVE, active)
+        }
+        sendBroadcast(intent)
+    }
+
+    private fun stopTrafficMonitoring() {
+        if (!trafficMonitoring) return
+        trafficHandler.removeCallbacks(trafficPoll)
+
+        val engine = trafficInstance
+        if (engine != null) {
+            try {
+                val snapshot = engine.status()
+                if (snapshot.getTrafficAvailable()) {
+                    val uploadTotal = (trafficBaseUpload + snapshot.getUplinkTotal()).coerceAtLeast(0L)
+                    val downloadTotal = (trafficBaseDownload + snapshot.getDownlinkTotal()).coerceAtLeast(0L)
+                    getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE).edit()
+                        .putLong(PREF_TOTAL_UPLOAD, uploadTotal)
+                        .putLong(PREF_TOTAL_DOWNLOAD, downloadTotal)
+                        .apply()
+                    broadcastTrafficStats(uploadTotal, downloadTotal,
+                        snapshot.getUplink().coerceAtLeast(0L),
+                        snapshot.getDownlink().coerceAtLeast(0L), true, false)
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "Dernier relevé du trafic impossible", e)
+            }
+        }
+
+        trafficMonitoring = false
+        trafficInstance = null
+        val prefs = getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE)
+        broadcastTrafficStats(
+            prefs.getLong(PREF_TOTAL_UPLOAD, trafficBaseUpload),
+            prefs.getLong(PREF_TOTAL_DOWNLOAD, trafficBaseDownload),
+            0L, 0L, true, false
+        )
+        Log.i(TAG, "Compteurs de trafic ThroneCore arrêtés")
     }
 
     /**
@@ -353,6 +472,7 @@ class FrankVpnService : VpnService() {
         Log.i(TAG, "Arrêt du tunnel VPN")
 
         activeLogSession = 0L
+        stopTrafficMonitoring()
 
         try {
             Mobile.setLogSink(null)
