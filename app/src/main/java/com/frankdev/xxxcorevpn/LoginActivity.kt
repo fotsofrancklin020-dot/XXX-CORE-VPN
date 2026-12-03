@@ -76,7 +76,9 @@ class LoginActivity : Activity() {
         if (!isFinishing && !isDestroyed) {
             bootHandler.removeCallbacks(bootStepRunnable)
             buildLoginScreen()
-            checkExistingSession()
+            if (!intent.getBooleanExtra("show_access_selector", false)) {
+                checkExistingSession()
+            }
         }
     }
 
@@ -613,12 +615,10 @@ class LoginActivity : Activity() {
 
     private fun openMainActivity() {
         startActivity(Intent(this, MainActivity::class.java))
-        finish()
     }
 
     private fun openAdminActivity() {
         startActivity(Intent(this, AdminActivity::class.java))
-        finish()
     }
 
     // ==============================
