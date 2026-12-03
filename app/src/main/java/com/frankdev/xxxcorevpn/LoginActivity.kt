@@ -419,6 +419,9 @@ class LoginActivity : Activity() {
         adminLoginButton.visibility =
             if (isAdmin) View.VISIBLE else View.GONE
 
+        freeAccessButton.visibility =
+            if (isAdmin) View.GONE else View.VISIBLE
+
         statusText.text = if (isAdmin) {
             "Connexion réservée à l'administrateur autorisé."
         } else {
