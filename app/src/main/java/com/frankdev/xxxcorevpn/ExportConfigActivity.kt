@@ -72,6 +72,14 @@ class ExportConfigActivity : Activity() {
         }
         page.addView(heading)
 
+        val backButton = Button(this).apply {
+            text = "‹  RETOUR AU TABLEAU DE BORD"
+            setTextColor(white)
+            setBackgroundColor(dark)
+            setOnClickListener { finish() }
+        }
+        page.addView(backButton, matchWidth())
+
         val shield = TextView(this).apply {
             text = "♛  X  ♛"
             textSize = 42f
@@ -241,6 +249,11 @@ class ExportConfigActivity : Activity() {
         page.addView(footer)
 
         setContentView(scroll)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        finish()
     }
 
     private fun showExpiryPicker() {
