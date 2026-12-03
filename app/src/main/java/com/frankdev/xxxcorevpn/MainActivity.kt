@@ -1022,10 +1022,6 @@ class MainActivity : Activity() {
 
         editor.apply()
 
-        subscriptionUrl.setText(
-            payload.optString("subscription_url", "")
-        )
-
         if (payload.has("udp_server")) {
             udpServer.setText(payload.optString("udp_server"))
             udpUsername.setText(payload.optString("udp_username"))
