@@ -32,6 +32,9 @@ class MainActivity : Activity() {
 
     private var pendingExportContent: String? = null
     private var vpnButton: Button? = null
+    private var vpnEngineActive = false
+    private var currentUploadRate = 0L
+    private var currentDownloadRate = 0L
 
     // JOURNAUX THRONECORE
     private lateinit var engineLogView: TextView
@@ -58,9 +61,11 @@ class MainActivity : Activity() {
                                 "Protocole : aucun"
                             }
                         }
+                        vpnEngineActive = connected
                         if (::status.isInitialized) {
                             status.text = if (connected) "VPN connecté" else "VPN déconnecté"
                         }
+                        updateConnectionButton()
                     }
                 }
                 FrankVpnService.ACTION_ENGINE_LOG -> {
@@ -103,11 +108,15 @@ class MainActivity : Activity() {
             uploadTrafficView.text = "Envoyées : ${formatTrafficBytes(upload)}"
             downloadTrafficView.text = "Reçues : ${formatTrafficBytes(download)}"
             totalTrafficView.text = "Total consommé : ${formatTrafficBytes(upload + download)}"
+            currentUploadRate = uploadRate
+            currentDownloadRate = downloadRate
             trafficRateView.text = when {
                 !available -> "Débit : statistiques indisponibles"
-                active -> "Débit : ↑ ${formatTrafficBytes(uploadRate)}/s  ↓ ${formatTrafficBytes(downloadRate)}/s"
+                active && uploadRate + downloadRate > 0L -> "Trafic actif : ↑ ${formatTrafficBytes(uploadRate)}/s  ↓ ${formatTrafficBytes(downloadRate)}/s"
+                active -> "Moteur actif · en attente de trafic"
                 else -> "Débit : VPN déconnecté"
             }
+            updateConnectionButton()
         }
     }
 
@@ -124,6 +133,86 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
 
     private var shouldRefreshTheme = false
+
+    private fun updateConnectionButton() {
+        val button = vpnButton ?: return
+        button.text = when {
+            vpnEngineActive -> "CONNECTED\n\nSTOP"
+            else -> "CONNECTION\n\nRECONNECTION"
+        }
+        button.contentDescription = if (vpnEngineActive) {
+            "VPN connecté. Appuyer pour arrêter."
+        } else {
+            "VPN déconnecté. Appuyer pour se connecter."
+        }
+        button.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(if (vpnEngineActive) android.graphics.Color.rgb(15, 145, 105) else android.graphics.Color.rgb(0, 115, 190))
+            setStroke((3 * resources.displayMetrics.density).toInt(), android.graphics.Color.rgb(190, 105, 255))
+        }
+    }
+
+    private fun showWhatsAppGroupsDialog() {
+        val links = arrayOf(
+            "https://chat.whatsapp.com/CklD1bALdPN4QztR3jpUqS?s=cl&p=a&iam=2",
+            "https://chat.whatsapp.com/H6WfMk5m5PO1tBMuJifWMt?s=cl&p=a&iam=2"
+        )
+        val names = arrayOf("GROUPE WHATSAPP 1", "GROUPE WHATSAPP 2")
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 12, 24, 8)
+        }
+        names.forEachIndexed { index, name ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(18, 16, 18, 16)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(android.graphics.Color.rgb(25, 38, 42))
+                    cornerRadius = 18f
+                    setStroke(2, android.graphics.Color.rgb(37, 211, 102))
+                }
+            }
+            val groupTitle = TextView(this).apply {
+                text = name
+                textSize = 16f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(android.graphics.Color.WHITE)
+            }
+            val details = TextView(this).apply {
+                text = "Communauté XXX-CORE VPN · Invitation WhatsApp"
+                textSize = 12f
+                setTextColor(android.graphics.Color.LTGRAY)
+                setPadding(0, 6, 0, 10)
+            }
+            val join = Button(this).apply {
+                text = "REJOINDRE CE GROUPE"
+                setTextColor(android.graphics.Color.WHITE)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(android.graphics.Color.rgb(25, 160, 85))
+                    cornerRadius = 14f
+                }
+                setOnClickListener {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(links[index])))
+                    } catch (_: Exception) {
+                        Toast.makeText(this@MainActivity, "Impossible d'ouvrir WhatsApp", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            card.addView(groupTitle)
+            card.addView(details)
+            card.addView(join)
+            content.addView(card, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 14 })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("REJOIGNEZ NOTRE COMMUNAUTÉ")
+            .setView(content)
+            .setNegativeButton("FERMER", null)
+            .show()
+    }
     private var drawerScrollView: ScrollView? = null
 
     // ENREGISTREMENT DU RECEPTEUR
@@ -364,6 +453,8 @@ class MainActivity : Activity() {
                     when (label) {
                         "Import Config" -> showImportOptionsDialog()
 
+                        "Groupes WhatsApp" -> showWhatsAppGroupsDialog()
+
                         "Export Config" -> {
                             startActivity(
                                 Intent(
@@ -399,7 +490,7 @@ class MainActivity : Activity() {
         addDrawerOption("Import Cloud Config", android.R.drawable.ic_menu_upload)
         addDrawerOption("Import QR Code Config", android.R.drawable.ic_menu_camera)
         addDrawerOption("Host Checker", android.R.drawable.ic_menu_directions)
-        addDrawerOption("Telegram Group", android.R.drawable.ic_menu_send)
+        addDrawerOption("Groupes WhatsApp", android.R.drawable.ic_menu_send)
         addDrawerOption("Optimize Battery", android.R.drawable.ic_menu_manage)
         addDrawerOption("About Info", android.R.drawable.ic_menu_info_details)
 
@@ -590,10 +681,12 @@ class MainActivity : Activity() {
 
         // CONNECT / DISCONNECT BUTTON
         val connectButton = Button(this).apply {
-            text = "CONNECTER"
+            text = "CONNECTION\n\nRECONNECTION"
 
             setOnClickListener {
-                if (text.toString() == "DÉCONNECTER") {
+                if (vpnEngineActive) {
+                    text = "STOPPING..."
+                    vpnEngineActive = false
 
                     clearEngineLogs()
 
@@ -606,10 +699,11 @@ class MainActivity : Activity() {
 
                     startService(stopIntent)
 
-                    text = "CONNECTER"
-                    status.text = "VPN déconnecté"
+                    status.text = "VPN déconnexion demandée"
+                    updateConnectionButton()
 
                 } else {
+                    text = "CONNECTION..."
                     val vpnIntent =
                         VpnService.prepare(this@MainActivity)
 
@@ -626,6 +720,7 @@ class MainActivity : Activity() {
         }
 
         vpnButton = connectButton
+        updateConnectionButton()
 
         // SETTINGS BUTTON
         val settingsButton = Button(this).apply {
@@ -731,7 +826,29 @@ class MainActivity : Activity() {
         layout.addView(totalTrafficView)
         layout.addView(trafficRateView)
 
-        layout.addView(engineLogTitle)
+        val logsCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(12, 12, 12, 12)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(8, 12, 20))
+                cornerRadius = 20f
+                setStroke((2 * resources.displayMetrics.density).toInt(), android.graphics.Color.rgb(0, 190, 255))
+            }
+        }
+        engineLogView.apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(android.graphics.Color.rgb(110, 255, 190))
+            text = "XXX-CORE VPN · JOURNAUX\nEn attente des événements du moteur..."
+        }
+        engineLogScroll.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        logsCard.addView(engineLogTitle)
+        logsCard.addView(engineLogScroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            (210 * resources.displayMetrics.density).toInt()
+        ))
+        layout.addView(logsCard)
+
+        /*layout.addView(engineLogTitle)
 
         layout.addView(
             engineLogScroll,
@@ -742,7 +859,14 @@ class MainActivity : Activity() {
         )
 
         layout.addView(clearLogsButton)
-        layout.addView(connectButton)
+        layout.addView(connectButton, LinearLayout.LayoutParams(
+            (210 * resources.displayMetrics.density).toInt(),
+            (210 * resources.displayMetrics.density).toInt()
+        ).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = (18 * resources.displayMetrics.density).toInt()
+            bottomMargin = (18 * resources.displayMetrics.density).toInt()
+        })
         layout.addView(settingsButton)
         layout.addView(udpTitle)
         layout.addView(udpServer)
@@ -750,6 +874,25 @@ class MainActivity : Activity() {
         layout.addView(udpPassword)
         layout.addView(udpSni)
         layout.addView(saveUdp)
+
+        val communityButton = Button(this).apply {
+            text = "●  REJOIGNEZ-NOUS SUR WHATSAPP"
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(android.graphics.Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(25, 160, 85))
+                cornerRadius = 22f
+            }
+            setPadding(18, 16, 18, 16)
+            setOnClickListener { showWhatsAppGroupsDialog() }
+        }
+        layout.addView(communityButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = (24 * resources.displayMetrics.density).toInt()
+        })
 
         layout.setPadding(
             (18 * resources.displayMetrics.density).toInt(),
@@ -773,9 +916,16 @@ class MainActivity : Activity() {
         }
 
         styleDashboardButton(clearLogsButton, android.graphics.Color.rgb(55, 48, 82))
-        styleDashboardButton(connectButton, android.graphics.Color.rgb(0, 145, 190))
+        connectButton.apply {
+            textSize = 18f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(android.graphics.Color.WHITE)
+            isAllCaps = false
+            elevation = 14f
+        }
         styleDashboardButton(settingsButton, android.graphics.Color.rgb(105, 55, 175))
         styleDashboardButton(saveUdp, android.graphics.Color.rgb(190, 55, 155))
+        communityButton.elevation = 8f
 
         val dashboardScroll = ScrollView(this).apply {
             isFillViewport = true
