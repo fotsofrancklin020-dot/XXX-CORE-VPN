@@ -124,6 +124,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
 
     private var shouldRefreshTheme = false
+    private var drawerScrollView: ScrollView? = null
 
     // ENREGISTREMENT DU RECEPTEUR
     override fun onStart() {
@@ -408,6 +409,7 @@ class MainActivity : Activity() {
             visibility = View.GONE
             clipToPadding = false
         }
+        this.drawerScrollView = drawerScrollView
 
         drawerScrollView.addView(
             drawerLayout,
@@ -419,9 +421,13 @@ class MainActivity : Activity() {
 
         // MENU BUTTON
         val menuButton = Button(this).apply {
-            text = "☰"
-            textSize = 24f
-
+            text = "☰  MENU"
+            textSize = 14f
+            setTextColor(android.graphics.Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(35, 29, 65))
+                cornerRadius = 18f
+            }
             setOnClickListener {
                 drawerScrollView.visibility =
                     if (drawerScrollView.visibility == View.VISIBLE) {
@@ -432,12 +438,37 @@ class MainActivity : Activity() {
             }
         }
 
+        val returnButton = Button(this).apply {
+            text = "‹  RETOUR"
+            textSize = 14f
+            setTextColor(android.graphics.Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(105, 45, 155))
+                cornerRadius = 18f
+            }
+            setOnClickListener {
+                returnToPreviousSection()
+            }
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(menuButton, LinearLayout.LayoutParams(0, (48 * resources.displayMetrics.density).toInt(), 1f).apply {
+                marginEnd = (8 * resources.displayMetrics.density).toInt()
+            })
+            addView(returnButton, LinearLayout.LayoutParams(0, (48 * resources.displayMetrics.density).toInt(), 1f))
+        }
+
         // TITLE
         val title = TextView(this).apply {
             text = "XXX-CORE VPN"
-            textSize = 28f
+            textSize = 29f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(accentColor)
+            setShadowLayer(10f, 0f, 0f, android.graphics.Color.rgb(0, 190, 255))
+            setPadding(0, 12, 0, 4)
         }
 
         // VPN STATUS
@@ -446,6 +477,12 @@ class MainActivity : Activity() {
             textSize = 16f
             gravity = Gravity.CENTER
             setTextColor(textColor)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(18, 12, 18, 12)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (selectedTheme == 0) android.graphics.Color.rgb(225, 235, 250) else android.graphics.Color.rgb(30, 25, 52))
+                cornerRadius = 22f
+            }
         }
 
         protocolView = TextView(this).apply {
@@ -470,7 +507,11 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(textColor)
             setPadding(12, 12, 12, 12)
-            setBackgroundColor(android.graphics.Color.rgb(28, 25, 42))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(28, 25, 42))
+                cornerRadius = 18f
+                setStroke(1, accentColor)
+            }
         }
 
         // STATISTIQUES DE TRAFIC
@@ -605,8 +646,11 @@ class MainActivity : Activity() {
         // UDP CUSTOM
         val udpTitle = TextView(this).apply {
             text = "UDP CUSTOM"
-            textSize = 22f
+            textSize = 20f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
+            setTextColor(accentColor)
+            setPadding(0, 20, 0, 12)
         }
 
         udpServer = EditText(this).apply {
@@ -675,7 +719,7 @@ class MainActivity : Activity() {
         }
 
         // DASHBOARD ELEMENTS
-        layout.addView(menuButton)
+        layout.addView(topBar)
         layout.addView(title)
         layout.addView(status)
         layout.addView(protocolView)
@@ -707,10 +751,40 @@ class MainActivity : Activity() {
         layout.addView(udpSni)
         layout.addView(saveUdp)
 
+        layout.setPadding(
+            (18 * resources.displayMetrics.density).toInt(),
+            (18 * resources.displayMetrics.density).toInt(),
+            (18 * resources.displayMetrics.density).toInt(),
+            (28 * resources.displayMetrics.density).toInt()
+        )
+        layout.gravity = Gravity.CENTER_HORIZONTAL
         layout.setBackgroundColor(backgroundColor)
 
+        fun styleDashboardButton(button: Button, color: Int) {
+            button.textSize = 14f
+            button.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            button.setTextColor(android.graphics.Color.WHITE)
+            button.background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = 18f
+            }
+            button.minimumHeight = (50 * resources.displayMetrics.density).toInt()
+            button.setPadding(12, 8, 12, 8)
+        }
+
+        styleDashboardButton(clearLogsButton, android.graphics.Color.rgb(55, 48, 82))
+        styleDashboardButton(connectButton, android.graphics.Color.rgb(0, 145, 190))
+        styleDashboardButton(settingsButton, android.graphics.Color.rgb(105, 55, 175))
+        styleDashboardButton(saveUdp, android.graphics.Color.rgb(190, 55, 155))
+
+        val dashboardScroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            addView(layout)
+        }
+
         rootLayout.addView(
-            layout,
+            dashboardScroll,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -726,6 +800,28 @@ class MainActivity : Activity() {
         rootLayout.addView(drawerScrollView, drawerParams)
 
         setContentView(rootLayout)
+    }
+
+    private fun returnToPreviousSection() {
+        if (intent.getBooleanExtra("from_admin", false)) {
+            finish()
+            return
+        }
+
+        val selector = Intent(this, LoginActivity::class.java).apply {
+            putExtra("show_access_selector", true)
+        }
+        startActivity(selector)
+        finish()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (drawerScrollView?.visibility == View.VISIBLE) {
+            drawerScrollView?.visibility = View.GONE
+            return
+        }
+        returnToPreviousSection()
     }
 
     // IMPORT CONFIG OPTIONS
