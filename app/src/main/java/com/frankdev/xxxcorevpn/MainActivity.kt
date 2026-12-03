@@ -117,7 +117,6 @@ class MainActivity : Activity() {
     private lateinit var authUsernameInput: EditText
     private lateinit var authPasswordInput: EditText
     private lateinit var accountStatus: TextView
-    private lateinit var subscriptionUrl: EditText
     private lateinit var udpServer: EditText
     private lateinit var udpUsername: EditText
     private lateinit var udpPassword: EditText
@@ -456,6 +455,24 @@ class MainActivity : Activity() {
             setTextColor(accentColor)
         }
 
+        // INFORMATIONS DE L'APPAREIL
+        val appVersion = try {
+            packageManager.getPackageInfo(packageName, 0).versionName
+                ?: "Inconnue"
+        } catch (_: Exception) {
+            "Inconnue"
+        }
+        val deviceInfoView = TextView(this).apply {
+            text = "APPAREIL : ${Build.MANUFACTURER} ${Build.MODEL}\n" +
+                "ANDROID : ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
+                "XXX-CORE VPN : v$appVersion"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(textColor)
+            setPadding(12, 12, 12, 12)
+            setBackgroundColor(android.graphics.Color.rgb(28, 25, 42))
+        }
+
         // STATISTIQUES DE TRAFIC
         val trafficTitle = TextView(this).apply {
             text = "STATISTIQUES DU TRAFIC"
@@ -585,43 +602,6 @@ class MainActivity : Activity() {
             }
         }
 
-        // SUBSCRIPTION
-        subscriptionUrl = EditText(this).apply {
-            hint = "Lien d'abonnement HTTP/HTTPS"
-            setSingleLine(true)
-            setText(prefs.getString("subscription_url", ""))
-        }
-
-        val saveSubscription = Button(this).apply {
-            text = "ENREGISTRER L'ABONNEMENT"
-
-            setOnClickListener {
-                val url = subscriptionUrl.text.toString().trim()
-                val uri = Uri.parse(url)
-
-                if (
-                    (uri.scheme == "https" || uri.scheme == "http") &&
-                    !uri.host.isNullOrBlank()
-                ) {
-                    prefs.edit()
-                        .putString("subscription_url", url)
-                        .apply()
-
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Abonnement enregistré",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                } else {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Lien invalide",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }
-
         // UDP CUSTOM
         val udpTitle = TextView(this).apply {
             text = "UDP CUSTOM"
@@ -699,6 +679,7 @@ class MainActivity : Activity() {
         layout.addView(title)
         layout.addView(status)
         layout.addView(protocolView)
+        layout.addView(deviceInfoView)
 
         layout.addView(trafficTitle)
         layout.addView(uploadTrafficView)
@@ -719,8 +700,6 @@ class MainActivity : Activity() {
         layout.addView(clearLogsButton)
         layout.addView(connectButton)
         layout.addView(settingsButton)
-        layout.addView(subscriptionUrl)
-        layout.addView(saveSubscription)
         layout.addView(udpTitle)
         layout.addView(udpServer)
         layout.addView(udpUsername)
