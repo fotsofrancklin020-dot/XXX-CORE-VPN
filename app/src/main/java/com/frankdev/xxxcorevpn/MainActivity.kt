@@ -848,25 +848,6 @@ class MainActivity : Activity() {
         ))
         layout.addView(logsCard)
 
-        /*layout.addView(engineLogTitle)
-
-        layout.addView(
-            engineLogScroll,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (180 * resources.displayMetrics.density).toInt()
-            )
-        )
-
-        layout.addView(clearLogsButton)
-        layout.addView(connectButton, LinearLayout.LayoutParams(
-            (210 * resources.displayMetrics.density).toInt(),
-            (210 * resources.displayMetrics.density).toInt()
-        ).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            topMargin = (18 * resources.displayMetrics.density).toInt()
-            bottomMargin = (18 * resources.displayMetrics.density).toInt()
-        })
         layout.addView(settingsButton)
         layout.addView(udpTitle)
         layout.addView(udpServer)
@@ -1363,6 +1344,8 @@ class MainActivity : Activity() {
                 showVpnAuthorizationGranted()
             } else {
                 status.text = "VPN déconnecté"
+                vpnEngineActive = false
+                updateConnectionButton()
 
                 Toast.makeText(
                     this,
