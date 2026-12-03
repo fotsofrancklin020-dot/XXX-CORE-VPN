@@ -126,10 +126,6 @@ class MainActivity : Activity() {
     private lateinit var authUsernameInput: EditText
     private lateinit var authPasswordInput: EditText
     private lateinit var accountStatus: TextView
-    private lateinit var udpServer: EditText
-    private lateinit var udpUsername: EditText
-    private lateinit var udpPassword: EditText
-    private lateinit var udpSni: EditText
     private lateinit var status: TextView
 
     private var shouldRefreshTheme = false
@@ -164,7 +160,10 @@ class MainActivity : Activity() {
             "https://chat.whatsapp.com/CklD1bALdPN4QztR3jpUqS?s=cl&p=a&iam=2",
             "https://chat.whatsapp.com/H6WfMk5m5PO1tBMuJifWMt?s=cl&p=a&iam=2"
         )
-        val names = arrayOf("GROUPE WHATSAPP 1", "GROUPE WHATSAPP 2")
+        val names = arrayOf(
+            "VPN CAMEROUN MTN, ORANGE, CAMTEL, BY FOTSO FRANCKLIN",
+            "XXX-CORE-VPN Community"
+        )
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 12, 24, 8)
@@ -396,13 +395,13 @@ class MainActivity : Activity() {
 
         // CUSTOM SERVER
         val customServerButton = Button(this).apply {
-            text = "Custom Server"
+            text = "Protocoles / Serveurs"
             styleDrawerButton(this, android.R.drawable.ic_menu_edit)
 
             setOnClickListener {
                 Toast.makeText(
                     this@MainActivity,
-                    "Custom Server",
+                    "La configuration des protocoles sera intégrée ultérieurement.",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -745,81 +744,6 @@ class MainActivity : Activity() {
             }
         }
 
-        // UDP CUSTOM
-        val udpTitle = TextView(this).apply {
-            text = "UDP CUSTOM"
-            textSize = 20f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(accentColor)
-            setPadding(0, 20, 0, 12)
-        }
-
-        udpServer = EditText(this).apply {
-            hint = "Server host:port"
-            setSingleLine(true)
-            setText(prefs.getString("udp_server", ""))
-        }
-
-        udpUsername = EditText(this).apply {
-            hint = "Username"
-            setSingleLine(true)
-            setText(prefs.getString("udp_username", ""))
-        }
-
-        udpPassword = EditText(this).apply {
-            hint = "Password"
-            inputType = InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine(true)
-            setText(prefs.getString("udp_password", ""))
-        }
-
-        udpSni = EditText(this).apply {
-            hint = "SNI (facultatif)"
-            setSingleLine(true)
-            setText(prefs.getString("udp_sni", ""))
-        }
-
-        val saveUdp = Button(this).apply {
-            text = "ENREGISTRER UDP CUSTOM"
-
-            setOnClickListener {
-                val server = udpServer.text.toString().trim()
-                val username = udpUsername.text.toString().trim()
-                val password = udpPassword.text.toString()
-
-                if (
-                    server.isBlank() ||
-                    !server.contains(":") ||
-                    server.contains(" ") ||
-                    username.isBlank() ||
-                    password.isBlank()
-                ) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Vérifie le serveur et les identifiants",
-                        Toast.LENGTH_LONG
-                    ).show()
-
-                    return@setOnClickListener
-                }
-
-                prefs.edit()
-                    .putString("udp_server", server)
-                    .putString("udp_username", username)
-                    .putString("udp_password", password)
-                    .putString("udp_sni", udpSni.text.toString().trim())
-                    .apply()
-
-                Toast.makeText(
-                    this@MainActivity,
-                    "Configuration UDP enregistrée",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-
         // DASHBOARD ELEMENTS
         layout.addView(topBar)
         layout.addView(title)
@@ -857,12 +781,6 @@ class MainActivity : Activity() {
         layout.addView(logsCard)
 
         layout.addView(settingsButton)
-        layout.addView(udpTitle)
-        layout.addView(udpServer)
-        layout.addView(udpUsername)
-        layout.addView(udpPassword)
-        layout.addView(udpSni)
-        layout.addView(saveUdp)
 
         val communityButton = Button(this).apply {
             text = "●  REJOIGNEZ-NOUS SUR WHATSAPP"
@@ -913,7 +831,6 @@ class MainActivity : Activity() {
             elevation = 14f
         }
         styleDashboardButton(settingsButton, android.graphics.Color.rgb(105, 55, 175))
-        styleDashboardButton(saveUdp, android.graphics.Color.rgb(190, 55, 155))
         communityButton.elevation = 8f
 
         val dashboardScroll = ScrollView(this).apply {
@@ -1257,12 +1174,6 @@ class MainActivity : Activity() {
 
         editor.apply()
 
-        if (payload.has("udp_server")) {
-            udpServer.setText(payload.optString("udp_server"))
-            udpUsername.setText(payload.optString("udp_username"))
-            udpPassword.setText(payload.optString("udp_password"))
-            udpSni.setText(payload.optString("udp_sni"))
-        }
 
         AlertDialog.Builder(this)
             .setTitle("XXXCORE importé avec succès")
