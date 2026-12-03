@@ -38,20 +38,59 @@ class MainActivity : Activity() {
     private val engineLogLines = mutableListOf<String>()
     private var engineLogReceiverRegistered = false
 
+    private lateinit var uploadTrafficView: TextView
+    private lateinit var downloadTrafficView: TextView
+    private lateinit var totalTrafficView: TextView
+    private lateinit var trafficRateView: TextView
+
     private val engineLogReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != FrankVpnService.ACTION_ENGINE_LOG) return
+            when (intent?.action) {
+                FrankVpnService.ACTION_ENGINE_LOG -> {
+                    val level = intent.getIntExtra(FrankVpnService.EXTRA_LOG_LEVEL, -1)
+                    val message = intent.getStringExtra(FrankVpnService.EXTRA_LOG_MESSAGE) ?: return
+                    appendEngineLog(level, message)
+                }
+                FrankVpnService.ACTION_TRAFFIC_STATS -> {
+                    updateTrafficStats(
+                        intent.getLongExtra(FrankVpnService.EXTRA_UPLOAD_TOTAL, 0L),
+                        intent.getLongExtra(FrankVpnService.EXTRA_DOWNLOAD_TOTAL, 0L),
+                        intent.getLongExtra(FrankVpnService.EXTRA_UPLOAD_RATE, 0L),
+                        intent.getLongExtra(FrankVpnService.EXTRA_DOWNLOAD_RATE, 0L),
+                        intent.getBooleanExtra(FrankVpnService.EXTRA_TRAFFIC_AVAILABLE, false),
+                        intent.getBooleanExtra(FrankVpnService.EXTRA_VPN_ACTIVE, false)
+                    )
+                }
+            }
+        }
+    }
 
-            val level = intent.getIntExtra(
-                FrankVpnService.EXTRA_LOG_LEVEL,
-                -1
-            )
+    private fun formatTrafficBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val units = arrayOf("KB", "MB", "GB", "TB")
+        var value = bytes.toDouble()
+        var unit = -1
+        while (value >= 1024.0 && unit < units.lastIndex) {
+            value /= 1024.0
+            unit++
+        }
+        return String.format(java.util.Locale.US, "%.2f %s", value, units[unit])
+    }
 
-            val message = intent.getStringExtra(
-                FrankVpnService.EXTRA_LOG_MESSAGE
-            ) ?: return
-
-            appendEngineLog(level, message)
+    private fun updateTrafficStats(
+        upload: Long, download: Long, uploadRate: Long, downloadRate: Long,
+        available: Boolean, active: Boolean
+    ) {
+        runOnUiThread {
+            if (!::uploadTrafficView.isInitialized) return@runOnUiThread
+            uploadTrafficView.text = "Envoyées : \${formatTrafficBytes(upload)}"
+            downloadTrafficView.text = "Reçues : \${formatTrafficBytes(download)}"
+            totalTrafficView.text = "Total consommé : \${formatTrafficBytes(upload + download)}"
+            trafficRateView.text = when {
+                !available -> "Débit : statistiques indisponibles"
+                active -> "Débit : ↑ \${formatTrafficBytes(uploadRate)}/s  ↓ \${formatTrafficBytes(downloadRate)}/s"
+                else -> "Débit : VPN déconnecté"
+            }
         }
     }
 
@@ -74,9 +113,10 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
 
-        val filter = IntentFilter(
-            FrankVpnService.ACTION_ENGINE_LOG
-        )
+        val filter = IntentFilter().apply {
+            addAction(FrankVpnService.ACTION_ENGINE_LOG)
+            addAction(FrankVpnService.ACTION_TRAFFIC_STATS)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(
@@ -391,6 +431,39 @@ class MainActivity : Activity() {
             setTextColor(textColor)
         }
 
+        // STATISTIQUES DE TRAFIC
+        val trafficTitle = TextView(this).apply {
+            text = "STATISTIQUES DU TRAFIC"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(accentColor)
+            setPadding(0, 20, 0, 10)
+        }
+
+        val trafficPrefs = getSharedPreferences("xxx_core_traffic", MODE_PRIVATE)
+        uploadTrafficView = TextView(this).apply {
+            text = "Envoyées : \${formatTrafficBytes(trafficPrefs.getLong("total_upload", 0L))}"
+            textSize = 14f
+            setTextColor(textColor)
+        }
+        downloadTrafficView = TextView(this).apply {
+            text = "Reçues : \${formatTrafficBytes(trafficPrefs.getLong("total_download", 0L))}"
+            textSize = 14f
+            setTextColor(textColor)
+        }
+        totalTrafficView = TextView(this).apply {
+            val total = trafficPrefs.getLong("total_upload", 0L) +
+                trafficPrefs.getLong("total_download", 0L)
+            text = "Total consommé : \${formatTrafficBytes(total)}"
+            textSize = 15f
+            setTextColor(accentColor)
+        }
+        trafficRateView = TextView(this).apply {
+            text = "Débit : en attente du moteur VPN"
+            textSize = 12f
+            setTextColor(textColor)
+        }
+
         // JOURNAUX THRONECORE
         val engineLogTitle = TextView(this).apply {
             text = "JOURNAUX DU MOTEUR VPN"
@@ -600,6 +673,12 @@ class MainActivity : Activity() {
         layout.addView(menuButton)
         layout.addView(title)
         layout.addView(status)
+
+        layout.addView(trafficTitle)
+        layout.addView(uploadTrafficView)
+        layout.addView(downloadTrafficView)
+        layout.addView(totalTrafficView)
+        layout.addView(trafficRateView)
 
         layout.addView(engineLogTitle)
 
