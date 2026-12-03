@@ -137,7 +137,8 @@ class MainActivity : Activity() {
     private fun updateConnectionButton() {
         val button = vpnButton ?: return
         button.text = when {
-            vpnEngineActive -> "CONNECTED\n\nSTOP"
+            vpnEngineActive && currentUploadRate + currentDownloadRate > 0L -> "CONNECTED\n\nSTOP"
+            vpnEngineActive -> "CONNECTED\nWAITING FOR TRAFFIC\nSTOP"
             else -> "CONNECTION\n\nRECONNECTION"
         }
         button.contentDescription = if (vpnEngineActive) {
@@ -147,7 +148,13 @@ class MainActivity : Activity() {
         }
         button.background = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.OVAL
-            setColor(if (vpnEngineActive) android.graphics.Color.rgb(15, 145, 105) else android.graphics.Color.rgb(0, 115, 190))
+            setColor(
+                when {
+                    vpnEngineActive && currentUploadRate + currentDownloadRate > 0L -> android.graphics.Color.rgb(15, 145, 105)
+                    vpnEngineActive -> android.graphics.Color.rgb(145, 105, 25)
+                    else -> android.graphics.Color.rgb(0, 115, 190)
+                }
+            )
             setStroke((3 * resources.displayMetrics.density).toInt(), android.graphics.Color.rgb(190, 105, 255))
         }
     }
@@ -846,6 +853,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT,
             (210 * resources.displayMetrics.density).toInt()
         ))
+        logsCard.addView(clearLogsButton)
         layout.addView(logsCard)
 
         layout.addView(settingsButton)
