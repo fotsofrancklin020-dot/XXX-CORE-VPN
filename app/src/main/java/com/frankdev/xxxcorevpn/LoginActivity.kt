@@ -35,6 +35,7 @@ class LoginActivity : Activity() {
     private lateinit var passwordInput: EditText
     private lateinit var adminSecretInput: EditText
     private lateinit var loginButton: Button
+    private lateinit var freeAccessButton: Button
     private lateinit var adminLoginButton: Button
     private lateinit var userModeButton: Button
     private lateinit var adminModeButton: Button
@@ -350,6 +351,19 @@ class LoginActivity : Activity() {
             }
         }
 
+        freeAccessButton = createActionButton(
+            "VOUS N'AVEZ PAS DE COMPTE ? UTILISER LE GRATUIT",
+            Color.rgb(0, 145, 165)
+        ).apply {
+            setOnClickListener {
+                getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("free_mode", true)
+                    .apply()
+                openMainActivity()
+            }
+        }
+
         statusText = TextView(this).apply {
             text = "Sélectionnez votre type de connexion."
             textSize = 13f
@@ -378,6 +392,8 @@ class LoginActivity : Activity() {
         root.addView(space(22))
         root.addView(loginButton, params(0, 55))
         root.addView(adminLoginButton, params(0, 55))
+        root.addView(space(10))
+        root.addView(freeAccessButton, params(0, 58))
         root.addView(space(18))
         root.addView(statusText, params(0, 60))
         root.addView(space(12))
@@ -565,10 +581,19 @@ class LoginActivity : Activity() {
                     }
                 }
 
+                val freeMode = getSharedPreferences(
+                    "xxx_core_access",
+                    MODE_PRIVATE
+                ).getBoolean("free_mode", false)
+
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
-                        statusText.text =
-                            "Sélectionnez votre type de connexion."
+                        if (freeMode) {
+                            openMainActivity()
+                        } else {
+                            statusText.text =
+                                "Sélectionnez votre type de connexion."
+                        }
                     }
                 }
 
