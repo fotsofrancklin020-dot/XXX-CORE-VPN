@@ -46,6 +46,8 @@ class MainActivity : Activity() {
     private lateinit var downloadTrafficView: TextView
     private lateinit var totalTrafficView: TextView
     private lateinit var trafficRateView: TextView
+    private lateinit var uploadRateView: TextView
+    private lateinit var downloadRateView: TextView
     private lateinit var protocolView: TextView
 
     private val engineLogReceiver = object : BroadcastReceiver() {
@@ -112,11 +114,13 @@ class MainActivity : Activity() {
             totalTrafficView.text = "Total consommé : ${formatTrafficBytes(upload + download)}"
             currentUploadRate = uploadRate
             currentDownloadRate = downloadRate
+            uploadRateView.text = "↑ Envoi : ${formatTrafficBytes(uploadRate)}/s"
+            downloadRateView.text = "↓ Réception : ${formatTrafficBytes(downloadRate)}/s"
             trafficRateView.text = when {
-                !available -> "Débit : statistiques indisponibles"
-                active && uploadRate + downloadRate > 0L -> "Trafic actif : ↑ ${formatTrafficBytes(uploadRate)}/s  ↓ ${formatTrafficBytes(downloadRate)}/s"
+                !available -> "Statistiques de débit indisponibles"
+                active && uploadRate + downloadRate > 0L -> "Trafic VPN en cours"
                 active -> "Moteur actif · en attente de trafic"
-                else -> "Débit : VPN déconnecté"
+                else -> "VPN déconnecté"
             }
             updateConnectionButton()
         }
@@ -504,16 +508,6 @@ class MainActivity : Activity() {
         addDrawerOption("Optimize Battery", android.R.drawable.ic_menu_manage)
         addDrawerOption("About Info", android.R.drawable.ic_menu_info_details)
 
-        val drawerReturnButton = Button(this).apply {
-            text = "‹  RETOUR"
-            styleDrawerButton(this, android.R.drawable.ic_media_previous)
-            setOnClickListener {
-                drawerScrollView?.visibility = View.GONE
-                returnToPreviousSection()
-            }
-        }
-        drawerLayout.addView(drawerReturnButton)
-
         // DRAWER SCROLL
         val drawerScrollView = ScrollView(this).apply {
             isFillViewport = true
@@ -540,12 +534,16 @@ class MainActivity : Activity() {
                 cornerRadius = 18f
             }
             setOnClickListener {
-                drawerScrollView.visibility =
-                    if (drawerScrollView.visibility == View.VISIBLE) {
-                        View.GONE
-                    } else {
-                        View.VISIBLE
+                if (drawerScrollView.visibility == View.VISIBLE) {
+                    drawerScrollView.animate().translationX(-drawerScrollView.width.toFloat()).setDuration(220L)
+                        .withEndAction { drawerScrollView.visibility = View.GONE }.start()
+                } else {
+                    drawerScrollView.visibility = View.VISIBLE
+                    drawerScrollView.translationX = -drawerScrollView.width.toFloat()
+                    drawerScrollView.post {
+                        drawerScrollView.animate().translationX(0f).setDuration(220L).start()
                     }
+                }
             }
         }
 
@@ -653,9 +651,22 @@ class MainActivity : Activity() {
             setTextColor(accentColor)
         }
         trafficRateView = TextView(this).apply {
-            text = "Débit : en attente du moteur VPN"
+            text = "Statistiques de débit en attente"
             textSize = 12f
             setTextColor(textColor)
+            gravity = Gravity.CENTER
+        }
+        uploadRateView = TextView(this).apply {
+            text = "↑ Envoi : 0 B/s"
+            textSize = 13f
+            setTextColor(textColor)
+            gravity = Gravity.CENTER
+        }
+        downloadRateView = TextView(this).apply {
+            text = "↓ Réception : 0 B/s"
+            textSize = 13f
+            setTextColor(textColor)
+            gravity = Gravity.CENTER
         }
 
         // JOURNAUX THRONECORE
@@ -806,10 +817,34 @@ class MainActivity : Activity() {
             bottomMargin = (14 * resources.displayMetrics.density).toInt()
         })
 
+        fun trafficMetricCard(view: TextView): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(10, 14, 10, 14)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(20, 29, 48))
+                cornerRadius = 18f
+                setStroke((1 * resources.displayMetrics.density).toInt(), android.graphics.Color.rgb(75, 65, 130))
+            }
+            addView(view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        val trafficRowOne = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(trafficMetricCard(uploadTrafficView), LinearLayout.LayoutParams(0, (76 * resources.displayMetrics.density).toInt(), 1f).apply { marginEnd = 6 })
+            addView(trafficMetricCard(downloadTrafficView), LinearLayout.LayoutParams(0, (76 * resources.displayMetrics.density).toInt(), 1f).apply { marginStart = 6 })
+        }
+        val trafficRowTwo = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(trafficMetricCard(uploadRateView), LinearLayout.LayoutParams(0, (76 * resources.displayMetrics.density).toInt(), 1f).apply { marginEnd = 6 })
+            addView(trafficMetricCard(downloadRateView), LinearLayout.LayoutParams(0, (76 * resources.displayMetrics.density).toInt(), 1f).apply { marginStart = 6 })
+        }
+        val trafficTotalCard = trafficMetricCard(totalTrafficView)
         layout.addView(trafficTitle)
-        layout.addView(uploadTrafficView)
-        layout.addView(downloadTrafficView)
-        layout.addView(totalTrafficView)
+        layout.addView(trafficRowOne)
+        layout.addView(trafficRowTwo, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 10 })
+        layout.addView(trafficTotalCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (70 * resources.displayMetrics.density).toInt()).apply { topMargin = 10 })
         layout.addView(trafficRateView)
 
         val logsCard = LinearLayout(this).apply {
@@ -842,8 +877,8 @@ class MainActivity : Activity() {
 
         val homeViews = listOf(
             status, protocolView, deviceInfoView, connectButton,
-            trafficTitle, uploadTrafficView, downloadTrafficView,
-            totalTrafficView, trafficRateView, settingsButton
+            trafficTitle, trafficRowOne, trafficRowTwo,
+            trafficTotalCard, trafficRateView, settingsButton
         )
         homeTab.setOnClickListener {
             homeViews.forEach { it.visibility = View.VISIBLE }
@@ -930,8 +965,10 @@ class MainActivity : Activity() {
             )
         )
 
+        val drawerWidth = (248 * resources.displayMetrics.density).toInt()
+        drawerScrollView.translationX = -drawerWidth.toFloat()
         val drawerParams = FrameLayout.LayoutParams(
-            (280 * resources.displayMetrics.density).toInt(),
+            drawerWidth,
             FrameLayout.LayoutParams.MATCH_PARENT,
             Gravity.START
         )
@@ -957,7 +994,8 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (drawerScrollView?.visibility == View.VISIBLE) {
-            drawerScrollView?.visibility = View.GONE
+            drawerScrollView?.animate()?.translationX(-drawerScrollView!!.width.toFloat())?.setDuration(180L)
+                ?.withEndAction { drawerScrollView?.visibility = View.GONE }?.start()
             return
         }
         returnToPreviousSection()
