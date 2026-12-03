@@ -11,7 +11,7 @@ import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -65,7 +65,8 @@ class FrankVpnService : VpnService() {
     private var instance: Instance? = null
     private var starting = false
 
-    private val trafficHandler = Handler(Looper.getMainLooper())
+    private val trafficThread = HandlerThread("XXXCore-Traffic").apply { start() }
+    private val trafficHandler = Handler(trafficThread.looper)
     private var trafficInstance: Instance? = null
     private var trafficBaseUpload = 0L
     private var trafficBaseDownload = 0L
@@ -694,6 +695,7 @@ class FrankVpnService : VpnService() {
     override fun onDestroy() {
         Log.i(TAG, "Service VPN détruit")
         stopTunnel()
+        trafficThread.quitSafely()
         super.onDestroy()
     }
 }
