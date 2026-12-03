@@ -50,6 +50,10 @@ class FrankVpnService : VpnService() {
         const val EXTRA_TRAFFIC_AVAILABLE = "traffic_available"
         const val EXTRA_VPN_ACTIVE = "vpn_active"
 
+        const val ACTION_VPN_STATE = "com.frankdev.xxxcorevpn.VPN_STATE"
+        const val EXTRA_PROTOCOL_NAME = "protocol_name"
+        const val EXTRA_VPN_CONNECTED = "vpn_connected"
+
         private const val TRAFFIC_PREFS = "xxx_core_traffic"
         private const val PREF_TOTAL_UPLOAD = "total_upload"
         private const val PREF_TOTAL_DOWNLOAD = "total_download"
@@ -217,6 +221,10 @@ class FrankVpnService : VpnService() {
                 Log.i(TAG, "Étape 7 terminée : moteur démarré")
 
                 instance = engine
+                val activeOutbound = JSONObject(coreConfig)
+                    .getJSONArray("outbounds").getJSONObject(0)
+                val protocolType = activeOutbound.optString("type", "unknown")
+                broadcastVpnState(protocolType, true)
                 startTrafficMonitoring(engine)
 
                 // Démarrage automatique de la présence client.
@@ -241,6 +249,28 @@ class FrankVpnService : VpnService() {
             starting = false
             Log.i(TAG, "Fin de la procédure de démarrage")
         }
+    }
+
+    private fun broadcastVpnState(protocolType: String, connected: Boolean) {
+        val protocolName = when (protocolType.lowercase()) {
+            "vmess" -> "VMess"
+            "vless" -> "VLESS"
+            "shadowsocks" -> "Shadowsocks"
+            "trojan" -> "Trojan"
+            "socks" -> "SOCKS"
+            "http" -> "HTTP"
+            "wireguard" -> "WireGuard"
+            "ssh" -> "SSH"
+            "hysteria", "hysteria2" -> "Hysteria"
+            "tuic" -> "TUIC"
+            "direct" -> "Direct"
+            else -> protocolType.uppercase().ifBlank { "Inconnu" }
+        }
+        sendBroadcast(Intent(ACTION_VPN_STATE).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_PROTOCOL_NAME, protocolName)
+            putExtra(EXTRA_VPN_CONNECTED, connected)
+        })
     }
 
     private fun startTrafficMonitoring(engine: Instance) {
@@ -473,6 +503,7 @@ class FrankVpnService : VpnService() {
         Log.i(TAG, "Arrêt du tunnel VPN")
 
         activeLogSession = 0L
+        broadcastVpnState("", false)
         stopTrafficMonitoring()
 
         try {
