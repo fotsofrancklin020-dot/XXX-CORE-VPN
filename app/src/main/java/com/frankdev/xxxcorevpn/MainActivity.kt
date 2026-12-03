@@ -141,9 +141,9 @@ class MainActivity : Activity() {
         val realTraffic = vpnEngineActive && currentUploadRate + currentDownloadRate > 0L
         val canStop = vpnEngineActive || vpnStartRequested
         button.text = when {
-            realTraffic -> "CONNECTED\n\nSTOP"
-            canStop -> "RECONNECTION\n\nSTOP"
-            else -> "CONNECTION\n\nRECONNECTION"
+            realTraffic -> "CONNECTED"
+            canStop -> "RECONNECTION"
+            else -> "CONNECTION"
         }
         button.contentDescription = if (canStop) {
             "Moteur VPN démarré ou en cours de démarrage. Appuyer pour arrêter."
@@ -712,7 +712,7 @@ class MainActivity : Activity() {
 
         // CONNECT / DISCONNECT BUTTON
         val connectButton = Button(this).apply {
-            text = "CONNECTION\n\nRECONNECTION"
+            text = "CONNECTION"
 
             setOnClickListener {
                 if (vpnEngineActive || vpnStartRequested) {
@@ -1441,7 +1441,7 @@ class MainActivity : Activity() {
                 startService(serviceIntent)
             }
 
-            vpnButton?.text = "DÉCONNECTER"
+            updateConnectionButton()
             status.text = "Démarrage du moteur VPN..."
 
             Toast.makeText(
