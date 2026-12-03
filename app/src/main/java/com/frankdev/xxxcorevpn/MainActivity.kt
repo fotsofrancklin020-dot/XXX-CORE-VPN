@@ -42,10 +42,27 @@ class MainActivity : Activity() {
     private lateinit var downloadTrafficView: TextView
     private lateinit var totalTrafficView: TextView
     private lateinit var trafficRateView: TextView
+    private lateinit var protocolView: TextView
 
     private val engineLogReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
+                FrankVpnService.ACTION_VPN_STATE -> {
+                    val connected = intent.getBooleanExtra(FrankVpnService.EXTRA_VPN_CONNECTED, false)
+                    val protocol = intent.getStringExtra(FrankVpnService.EXTRA_PROTOCOL_NAME).orEmpty()
+                    runOnUiThread {
+                        if (::protocolView.isInitialized) {
+                            protocolView.text = if (connected) {
+                                "Protocole actif : $protocol"
+                            } else {
+                                "Protocole : aucun"
+                            }
+                        }
+                        if (::status.isInitialized) {
+                            status.text = if (connected) "VPN connecté" else "VPN déconnecté"
+                        }
+                    }
+                }
                 FrankVpnService.ACTION_ENGINE_LOG -> {
                     val level = intent.getIntExtra(FrankVpnService.EXTRA_LOG_LEVEL, -1)
                     val message = intent.getStringExtra(FrankVpnService.EXTRA_LOG_MESSAGE) ?: return
@@ -115,6 +132,7 @@ class MainActivity : Activity() {
 
         val filter = IntentFilter().apply {
             addAction(FrankVpnService.ACTION_ENGINE_LOG)
+            addAction(FrankVpnService.ACTION_VPN_STATE)
             addAction(FrankVpnService.ACTION_TRAFFIC_STATS)
         }
 
@@ -431,6 +449,13 @@ class MainActivity : Activity() {
             setTextColor(textColor)
         }
 
+        protocolView = TextView(this).apply {
+            text = "Protocole : aucun"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(accentColor)
+        }
+
         // STATISTIQUES DE TRAFIC
         val trafficTitle = TextView(this).apply {
             text = "STATISTIQUES DU TRAFIC"
@@ -673,6 +698,7 @@ class MainActivity : Activity() {
         layout.addView(menuButton)
         layout.addView(title)
         layout.addView(status)
+        layout.addView(protocolView)
 
         layout.addView(trafficTitle)
         layout.addView(uploadTrafficView)
