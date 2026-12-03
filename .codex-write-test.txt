@@ -1,0 +1,2 @@
+Temporary Codex connector write-permission test.
+This file is created only to verify repository Contents write access and will be removed immediately.
