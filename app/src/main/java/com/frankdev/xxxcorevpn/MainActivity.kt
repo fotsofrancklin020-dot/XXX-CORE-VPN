@@ -21,13 +21,17 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import android.animation.ValueAnimator
+import android.view.animation.LinearInterpolator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -247,56 +251,105 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Importe d'abord une configuration.", Toast.LENGTH_SHORT).show()
             return
         }
-
         try {
             val outbound = JSONObject(raw)
             val protocol = outbound.optString("type", "").lowercase()
-            val options = when (protocol) {
-                "vmess" -> arrayOf("TCP / RAW", "WebSocket (WS)", "HTTP", "gRPC", "QUIC", "HTTP Upgrade")
-                "vless" -> arrayOf("TCP / RAW", "WebSocket (WS)", "gRPC", "HTTP Upgrade")
-                else -> {
-                    AlertDialog.Builder(this)
-                        .setTitle("TWEAK · $protocol")
-                        .setMessage("Les modes TWEAK ne sont pas encore configurés pour ce protocole. Aucun paramètre n'a été modifié.")
-                        .setPositiveButton("FERMER", null)
-                        .show()
-                    return
+            val tls = outbound.optJSONObject("tls")
+            val supportsTls = tls?.optBoolean("enabled", false) == true
+            val supportsMultiplex = protocol in setOf("vmess", "vless", "trojan", "hysteria", "hysteria2", "tuic")
+            val labels = mutableListOf<String>()
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(22, 8, 22, 4)
+            }
+            content.addView(TextView(this).apply {
+                text = "Sélection multiple · Source : configuration importée localement. Les options cochées seront appliquées ensemble."
+                textSize = 13f
+                setTextColor(android.graphics.Color.LTGRAY)
+                setPadding(0, 0, 0, 12)
+            })
+
+            var insecureCheck: CheckBox? = null
+            var sniCheck: CheckBox? = null
+            var multiplexCheck: CheckBox? = null
+            var sniInput: EditText? = null
+
+            if (supportsTls) {
+                insecureCheck = CheckBox(this).apply {
+                    text = "TLS · Autoriser les certificats non vérifiés"
+                    isChecked = tls?.optBoolean("insecure", false) == true
                 }
+                sniCheck = CheckBox(this).apply { text = "TLS · Utiliser un SNI personnalisé" }
+                sniInput = EditText(this).apply {
+                    hint = "Nom SNI (ex. example.com)"
+                    setSingleLine(true)
+                    setText(tls?.optString("server_name", "").orEmpty())
+                    textSize = 14f
+                    visibility = View.GONE
+                }
+                sniCheck?.setOnCheckedChangeListener { _, checked ->
+                    sniInput?.visibility = if (checked) View.VISIBLE else View.GONE
+                }
+                content.addView(insecureCheck)
+                content.addView(sniCheck)
+                content.addView(sniInput)
             }
-            val values = when (protocol) {
-                "vmess" -> arrayOf("tcp", "ws", "http", "grpc", "quic", "httpupgrade")
-                else -> arrayOf("tcp", "ws", "grpc", "httpupgrade")
+            if (supportsMultiplex) {
+                multiplexCheck = CheckBox(this).apply {
+                    text = "Activer Multiplex"
+                    isChecked = outbound.optJSONObject("multiplex")?.optBoolean("enabled", false) == true
+                }
+                content.addView(multiplexCheck)
             }
-            val current = outbound.optJSONObject("transport")?.optString("type", "tcp") ?: "tcp"
-            var selected = values.indexOf(current).coerceAtLeast(0)
-            val dialog = AlertDialog.Builder(this)
-                .setTitle("TWEAK · MODE DE CONNEXION")
-                .setSingleChoiceItems(options, selected) { _, which -> selected = which }
-                .setMessage("Choisis uniquement un transport pris en charge par $protocol. Le serveur distant doit accepter ce mode. Les champs Payload HTTP ne sont pas ajoutés automatiquement : ils ne sont pas universels.")
+            if (!supportsTls && !supportsMultiplex) {
+                AlertDialog.Builder(this)
+                    .setTitle("TWEAKS DISPONIBLES")
+                    .setMessage("La configuration ${protocol.uppercase()} ne contient aucun réglage TWEAK indépendant compatible. Aucun réglage fictif ne sera proposé.")
+                    .setPositiveButton("FERMER", null)
+                    .show()
+                return
+            }
+
+            AlertDialog.Builder(this)
+                .setTitle("TWEAKS DISPONIBLES")
+                .setView(content)
                 .setNegativeButton("ANNULER", null)
                 .setPositiveButton("APPLIQUER") { _, _ ->
                     try {
-                        val chosen = values[selected]
-                        if (chosen == "tcp") {
-                            outbound.remove("transport")
-                        } else {
-                            val oldTransport = outbound.optJSONObject("transport")
-                            val nextTransport = if (oldTransport?.optString("type") == chosen) {
-                                oldTransport
-                            } else {
-                                JSONObject().put("type", chosen)
-                            }
-                            outbound.put("transport", nextTransport)
+                        val updated = JSONObject(raw)
+                        val updatedTls = updated.optJSONObject("tls")
+                        if (insecureCheck != null && updatedTls != null) {
+                            if (insecureCheck!!.isChecked) updatedTls.put("insecure", true)
+                            else updatedTls.remove("insecure")
                         }
-                        prefs.edit().putString("imported_vmess_outbound", outbound.toString()).apply()
+                        if (sniCheck?.isChecked == true && updatedTls != null) {
+                            val sni = sniInput?.text?.toString()?.trim().orEmpty()
+                            if (sni.isBlank() || sni.any { it.isWhitespace() }) {
+                                Toast.makeText(this, "SNI invalide.", Toast.LENGTH_LONG).show()
+                                return@setPositiveButton
+                            }
+                            updatedTls.put("server_name", sni)
+                        }
+                        if (multiplexCheck != null) {
+                            if (multiplexCheck!!.isChecked) updated.put("multiplex", JSONObject().put("enabled", true))
+                            else updated.remove("multiplex")
+                        }
+                        val selected = listOfNotNull(
+                            if (insecureCheck?.isChecked == true) "tls_insecure" else null,
+                            if (sniCheck?.isChecked == true) "custom_sni" else null,
+                            if (multiplexCheck?.isChecked == true) "multiplex" else null
+                        )
+                        prefs.edit()
+                            .putString("imported_vmess_outbound", updated.toString())
+                            .putString("xxxcore_selected_tweaks", selected.joinToString(","))
+                            .apply()
                         refreshServerCard()
-                        Toast.makeText(this, "Mode TWEAK enregistré · effet à la prochaine connexion", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "TWEAKS enregistrés ensemble · effet à la prochaine connexion", Toast.LENGTH_LONG).show()
                     } catch (e: Exception) {
-                        Toast.makeText(this, e.message ?: "Impossible d'enregistrer le mode.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, e.message ?: "Impossible d'appliquer les tweaks.", Toast.LENGTH_LONG).show()
                     }
                 }
-                .create()
-            dialog.show()
+                .show()
         } catch (_: Exception) {
             Toast.makeText(this, "Configuration illisible.", Toast.LENGTH_SHORT).show()
         }
@@ -309,57 +362,131 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Importe d'abord une configuration.", Toast.LENGTH_SHORT).show()
             return
         }
-
         try {
             val outbound = JSONObject(raw)
-            val content = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(24, 12, 24, 8)
+            val type = outbound.optString("type", "").lowercase()
+            val tlsEnabled = outbound.optJSONObject("tls")?.optBoolean("enabled", false) == true
+            val currentTransport = outbound.optJSONObject("transport")?.optString("type", "tcp") ?: "tcp"
+            val protocolNames = arrayOf(
+                "HTTP > DIRECT", "HTTP > PROXY", "SSL > DIRECT", "SSL > PAYLOAD",
+                "SSL > WS PROXY", "CUSTOM SNI", "DNSTT / SLOWDNS", "UDP HYSTERIA",
+                "WIREGUARD", "V2RAY / XRAY", "IMPORTED CONFIG"
+            )
+            val compatible = when {
+                type == "vmess" || type == "vless" -> setOf("CUSTOM SNI", "V2RAY / XRAY", "IMPORTED CONFIG")
+                type == "wireguard" -> setOf("WIREGUARD", "IMPORTED CONFIG")
+                type == "hysteria" || type == "hysteria2" -> setOf("UDP HYSTERIA", "IMPORTED CONFIG")
+                type == "http" -> setOf("HTTP > PROXY", "IMPORTED CONFIG")
+                else -> setOf("IMPORTED CONFIG")
             }
-            fun field(hintText: String, value: String, inputType: Int = InputType.TYPE_CLASS_TEXT): EditText {
-                return EditText(this).apply {
-                    hint = hintText
-                    setSingleLine(true)
-                    setText(value)
-                    this.inputType = inputType
-                    textSize = 15f
-                }
-            }
-            val nameInput = field("Nom public du serveur", prefs.getString("imported_vmess_name", "").orEmpty())
-            val flagInput = field("Drapeau (ex. 🇫🇷)", prefs.getString("custom_server_flag", "").orEmpty())
-            val hostInput = field("Adresse du serveur", outbound.optString("server", ""))
-            val portInput = field("Port (1–65535)", outbound.optInt("server_port", 0).takeIf { it > 0 }?.toString().orEmpty(), InputType.TYPE_CLASS_NUMBER)
-            content.addView(nameInput)
-            content.addView(flagInput)
-            content.addView(hostInput)
-            content.addView(portInput)
-
             AlertDialog.Builder(this)
-                .setTitle("CUSTOM SETUP · SERVEUR")
-                .setMessage("Personnalise le nom, le drapeau et les paramètres réseau publics. Les identifiants restent inchangés et ne sont jamais affichés ici. Modifications appliquées à la prochaine connexion.")
-                .setView(content)
-                .setNegativeButton("ANNULER", null)
-                .setPositiveButton("ENREGISTRER") { _, _ ->
-                    val host = hostInput.text.toString().trim()
-                    val port = portInput.text.toString().trim().toIntOrNull()
-                    if (host.isBlank() || host.any { it.isWhitespace() } || host.contains("://") || port !in 1..65535) {
-                        Toast.makeText(this, "Adresse ou port invalide.", Toast.LENGTH_LONG).show()
-                        return@setPositiveButton
+                .setTitle("CUSTOM SETUP · SELECT PROTOCOL")
+                .setItems(protocolNames) { _, which ->
+                    val chosen = protocolNames[which]
+                    if (chosen !in compatible) {
+                        AlertDialog.Builder(this)
+                            .setTitle(chosen)
+                            .setMessage("Ce mode n'est pas encore pris en charge par la configuration importée (${type.uppercase()}) et le moteur actuel. Aucun changement ne sera effectué.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                        return@setItems
                     }
-                    outbound.put("server", host)
-                    outbound.put("server_port", port)
-                    prefs.edit()
-                        .putString("imported_vmess_outbound", outbound.toString())
-                        .putString("imported_vmess_name", nameInput.text.toString().trim())
-                        .putString("custom_server_flag", flagInput.text.toString().trim().take(8))
-                        .apply()
-                    refreshServerCard()
-                    Toast.makeText(this, "CUSTOM SETUP enregistré · effet à la prochaine connexion", Toast.LENGTH_LONG).show()
+                    if (chosen == "IMPORTED CONFIG") {
+                        prefs.edit()
+                            .putString("custom_setup_protocol", chosen)
+                            .putString("custom_setup_variant", "Configuration importée · ${currentTransport.uppercase()}")
+                            .apply()
+                        refreshCustomSetupCard()
+                        Toast.makeText(this, "Configuration importée sélectionnée.", Toast.LENGTH_SHORT).show()
+                        return@setItems
+                    }
+                    if (chosen == "CUSTOM SNI") {
+                        if (!tlsEnabled) {
+                            Toast.makeText(this, "Cette configuration ne possède pas TLS activé.", Toast.LENGTH_LONG).show()
+                            return@setItems
+                        }
+                        val input = EditText(this).apply {
+                            hint = "SNI (ex. example.com)"
+                            setSingleLine(true)
+                            setText(outbound.optJSONObject("tls")?.optString("server_name", "").orEmpty())
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("CUSTOM SNI")
+                            .setMessage("Le SNI sera appliqué à la configuration TLS importée.")
+                            .setView(input)
+                            .setNegativeButton("ANNULER", null)
+                            .setPositiveButton("ENREGISTRER") { _, _ ->
+                                val sni = input.text.toString().trim()
+                                if (sni.isBlank() || sni.any { it.isWhitespace() }) {
+                                    Toast.makeText(this, "SNI invalide.", Toast.LENGTH_LONG).show()
+                                    return@setPositiveButton
+                                }
+                                val updated = JSONObject(raw)
+                                updated.optJSONObject("tls")?.put("server_name", sni)
+                                prefs.edit()
+                                    .putString("imported_vmess_outbound", updated.toString())
+                                    .putString("custom_setup_protocol", chosen)
+                                    .putString("custom_setup_variant", "SNI · $sni")
+                                    .apply()
+                                refreshServerCard()
+                                refreshCustomSetupCard()
+                                Toast.makeText(this, "CUSTOM SNI enregistré · prochaine connexion", Toast.LENGTH_LONG).show()
+                            }
+                            .show()
+                        return@setItems
+                    }
+
+                    val variants = when (chosen) {
+                        "V2RAY / XRAY" -> if (type == "vmess") {
+                            if (tlsEnabled) arrayOf("TCP / RAW", "WebSocket (WS)", "HTTP", "gRPC", "QUIC", "HTTP Upgrade")
+                            else arrayOf("TCP / RAW", "WebSocket (WS)", "HTTP", "gRPC", "HTTP Upgrade")
+                        } else arrayOf("TCP / RAW", "WebSocket (WS)", "gRPC", "HTTP Upgrade")
+                        "WIREGUARD" -> arrayOf("Configuration WireGuard importée")
+                        "UDP HYSTERIA" -> arrayOf(if (type == "hysteria2") "Hysteria 2 importé" else "Hysteria importé")
+                        "HTTP > PROXY" -> arrayOf("Proxy HTTP importé")
+                        else -> arrayOf("Configuration importée")
+                    }
+                    val values = when (chosen) {
+                        "V2RAY / XRAY" -> if (type == "vmess") {
+                            if (tlsEnabled) arrayOf("tcp", "ws", "http", "grpc", "quic", "httpupgrade")
+                            else arrayOf("tcp", "ws", "http", "grpc", "httpupgrade")
+                        } else arrayOf("tcp", "ws", "grpc", "httpupgrade")
+                        else -> emptyArray()
+                    }
+                    val selectedIndex = values.indexOf(currentTransport).coerceAtLeast(0)
+                    AlertDialog.Builder(this)
+                        .setTitle("CUSTOM SETUP · SUB VARIANT")
+                        .setSingleChoiceItems(variants, selectedIndex.coerceAtMost(variants.lastIndex)) { dialog, selected ->
+                            if (values.isNotEmpty()) {
+                                val transport = values[selected]
+                                val updated = JSONObject(raw)
+                                if (transport == "tcp") updated.remove("transport")
+                                else {
+                                    val old = updated.optJSONObject("transport")
+                                    updated.put("transport", if (old?.optString("type") == transport) old else JSONObject().put("type", transport))
+                                }
+                                prefs.edit().putString("imported_vmess_outbound", updated.toString()).apply()
+                            }
+                            prefs.edit()
+                                .putString("custom_setup_protocol", chosen)
+                                .putString("custom_setup_variant", variants[selected])
+                                .apply()
+                            refreshServerCard()
+                            refreshCustomSetupCard()
+                            Toast.makeText(this, "Sous-variante enregistrée · effet à la prochaine connexion", Toast.LENGTH_LONG).show()
+                            dialog.dismiss()
+                        }
+                        .setNegativeButton("ANNULER", null)
+                        .show()
                 }
                 .show()
         } catch (_: Exception) {
             Toast.makeText(this, "Impossible de lire cette configuration.", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun refreshCustomSetupCard() {
+        // La carte d'accueil relit les préférences lors de chaque changement de mode.
     }
 
     private fun showWhatsAppGroupsDialog() {
@@ -974,24 +1101,98 @@ class MainActivity : Activity() {
             }
         }
 
-        // ACCES AUX REGLAGES TWEAK ET CUSTOM SETUP
-        val tweakButton = Button(this).apply {
-            text = "⚡ TWEAK"
-            setOnClickListener { showTweakDialog() }
-        }
-        val customSetupButton = Button(this).apply {
-            text = "⚙ CUSTOM SETUP"
-            setOnClickListener { showCustomSetupDialog() }
-        }
-        val serverToolsRow = LinearLayout(this).apply {
+        // CUSTOM SETUP SWITCH + CARTE CONTEXTUELLE (ACCUEIL)
+        val setupPrefs = getPreferences(MODE_PRIVATE)
+        val setupHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(4, 4, 4, 4)
+        }
+        val setupTitle = TextView(this).apply {
+            text = "CUSTOM SETUP"
+            textSize = 15f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(textColor)
+        }
+        val setupSwitch = Switch(this).apply {
+            isChecked = setupPrefs.getBoolean("custom_setup_enabled", false)
+        }
+        setupHeader.addView(setupTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        setupHeader.addView(setupSwitch)
+
+        val setupCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(16, 14, 16, 14)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(20, 29, 48))
+                cornerRadius = 18f
+                setStroke((1 * resources.displayMetrics.density).toInt(), accentColor)
+            }
+        }
+        val setupGear = TextView(this).apply {
+            text = "⚙"
+            textSize = 28f
+            setTextColor(android.graphics.Color.rgb(77, 182, 172))
+        }
+        val setupCardText = TextView(this).apply {
+            textSize = 13f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(textColor)
+        }
+        setupCard.addView(setupGear, LinearLayout.LayoutParams(
+            (42 * resources.displayMetrics.density).toInt(),
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        setupCard.addView(setupCardText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        val gearAnimator = ValueAnimator.ofFloat(0f, 360f).apply {
+            duration = 3000L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener { setupGear.rotation = it.animatedValue as Float }
+        }
+        fun refreshSetupModeCard(enabled: Boolean) {
+            val protocolName = setupPrefs.getString("custom_setup_protocol", "").orEmpty()
+            val variantName = setupPrefs.getString("custom_setup_variant", "").orEmpty()
+            if (enabled) {
+                setupCardText.text = "CUSTOM SETUP ACTIVÉ\n${protocolName.ifBlank { "Choisir un protocole" }}\n${variantName.ifBlank { "Choisir une sous-variante" }}"
+                if (!gearAnimator.isStarted) gearAnimator.start()
+            } else {
+                val tweakCount = setupPrefs.getString("xxxcore_selected_tweaks", "").orEmpty()
+                    .split(",").count { it.isNotBlank() }
+                setupCardText.text = "TWEAKS DISPONIBLES\nConfiguration importée localement · sélection multiple\n$tweakCount tweak(s) sélectionné(s)"
+                if (gearAnimator.isStarted) gearAnimator.cancel()
+                setupGear.rotation = 0f
+            }
+        }
+        refreshSetupModeCard(setupSwitch.isChecked)
+        setupSwitch.setOnCheckedChangeListener { _, enabled ->
+            setupPrefs.edit().putBoolean("custom_setup_enabled", enabled).apply()
+            refreshSetupModeCard(enabled)
+        }
+        setupCard.setOnClickListener {
+            if (setupSwitch.isChecked) showCustomSetupDialog() else showTweakDialog()
+        }
+        setupCard.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                if (setupSwitch.isChecked && !gearAnimator.isStarted) gearAnimator.start()
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                if (gearAnimator.isStarted) gearAnimator.cancel()
+            }
+        })
+        val serverToolsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            addView(tweakButton, LinearLayout.LayoutParams(0, (52 * resources.displayMetrics.density).toInt(), 1f).apply {
-                marginEnd = (6 * resources.displayMetrics.density).toInt()
-            })
-            addView(customSetupButton, LinearLayout.LayoutParams(0, (52 * resources.displayMetrics.density).toInt(), 1f).apply {
-                marginStart = (6 * resources.displayMetrics.density).toInt()
-            })
+            addView(setupHeader, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            addView(setupCard, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (4 * resources.displayMetrics.density).toInt() })
         }
 
         // INFORMATIONS DE L'APPAREIL
