@@ -1,6 +1,7 @@
 
 package com.frankdev.xxxcorevpn
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
@@ -8,7 +9,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.VpnService
+import android.content.pm.PackageManager
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import android.os.Bundle
 import android.os.Build
 import android.text.InputType
@@ -22,6 +28,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import org.json.JSONObject
 
 class MainActivity : Activity() {
@@ -67,7 +76,7 @@ class MainActivity : Activity() {
                         vpnEngineActive = connected
                         vpnStartRequested = false
                         if (::status.isInitialized) {
-                            status.text = if (connected) "Moteur VPN actif · vérification du trafic" else "VPN déconnecté"
+                            status.text = if (connected) "Service VPN actif · vérification du trafic" else "VPN déconnecté"
                         }
                         updateConnectionButton()
                     }
@@ -119,7 +128,7 @@ class MainActivity : Activity() {
             trafficRateView.text = when {
                 !available -> "Statistiques de débit indisponibles"
                 active && uploadRate + downloadRate > 0L -> "Trafic VPN en cours"
-                active -> "Moteur actif · en attente de trafic"
+                active -> "Service actif · en attente de trafic"
                 else -> "VPN déconnecté"
             }
             updateConnectionButton()
@@ -262,6 +271,137 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
+
+    private fun currentTimeLabel(): String =
+        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+
+    private fun networkTypeLabel(type: Int): String = when (type) {
+        TelephonyManager.NETWORK_TYPE_GPRS,
+        TelephonyManager.NETWORK_TYPE_EDGE,
+        TelephonyManager.NETWORK_TYPE_CDMA,
+        TelephonyManager.NETWORK_TYPE_1xRTT,
+        TelephonyManager.NETWORK_TYPE_IDEN -> "2G"
+        TelephonyManager.NETWORK_TYPE_UMTS,
+        TelephonyManager.NETWORK_TYPE_EVDO_0,
+        TelephonyManager.NETWORK_TYPE_EVDO_A,
+        TelephonyManager.NETWORK_TYPE_HSDPA,
+        TelephonyManager.NETWORK_TYPE_HSUPA,
+        TelephonyManager.NETWORK_TYPE_HSPA,
+        TelephonyManager.NETWORK_TYPE_EVDO_B,
+        TelephonyManager.NETWORK_TYPE_EHRPD,
+        TelephonyManager.NETWORK_TYPE_HSPAP,
+        TelephonyManager.NETWORK_TYPE_TD_SCDMA -> "3G"
+        TelephonyManager.NETWORK_TYPE_LTE -> "4G/LTE"
+        20 -> "5G"
+        else -> "Type non disponible"
+    }
+
+    private fun buildDeviceNetworkHeader(): String {
+        val manufacturer = Build.MANUFACTURER.replaceFirstChar {
+            if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
+        }
+        val model = Build.MODEL
+        val device = Build.DEVICE
+        val appVersion = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "Inconnue"
+        } catch (_: Exception) {
+            "Inconnue"
+        }
+        val lines = mutableListOf(
+            "[$currentTimeLabel()] Running on $manufacturer $model ($device) Android ${Build.VERSION.RELEASE} API ${Build.VERSION.SDK_INT}",
+            "Version : $appVersion Frankdev Build"
+        )
+
+        val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = connectivity.activeNetwork
+        val capabilities = if (network != null) connectivity.getNetworkCapabilities(network) else null
+        val internetAvailable = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+
+        when {
+            capabilities == null -> lines.add("Réseau : hors ligne ou indisponible")
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ->
+                lines.add("Réseau : Wi-Fi connecté · Internet ${if (internetAvailable) "disponible" else "non confirmé"}")
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> {
+                var typeLabel = "Type non disponible"
+                try {
+                    val telephony = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+                    val dataType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        val dataSubId = SubscriptionManager.getDefaultDataSubscriptionId()
+                        if (dataSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                            telephony.createForSubscriptionId(dataSubId).dataNetworkType
+                        } else telephony.dataNetworkType
+                    } else telephony.networkType
+                    typeLabel = networkTypeLabel(dataType)
+                } catch (_: Exception) { }
+                lines.add("Réseau : données mobiles $typeLabel · Internet ${if (internetAvailable) "disponible" else "non confirmé"}")
+            }
+            else -> lines.add("Réseau : autre connexion · Internet ${if (internetAvailable) "disponible" else "non confirmé"}")
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+        ) {
+            try {
+                val manager = getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as SubscriptionManager
+                val activeDataId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    SubscriptionManager.getDefaultDataSubscriptionId()
+                } else SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                val subscriptions = manager.activeSubscriptionInfoList.orEmpty()
+                if (subscriptions.isEmpty()) {
+                    lines.add("SIM : aucune carte détectée")
+                } else {
+                    subscriptions.take(2).forEach { sim ->
+                        val carrier = sim.carrierName?.toString()?.takeIf { it.isNotBlank() }
+                            ?: sim.displayName?.toString()?.takeIf { it.isNotBlank() }
+                            ?: "Opérateur indisponible"
+                        val slot = if (sim.simSlotIndex >= 0) "SIM ${sim.simSlotIndex + 1}" else "SIM"
+                        val dataMark = if (sim.subscriptionId == activeDataId) " · données mobiles" else ""
+                        lines.add("$slot : $carrier$dataMark")
+                    }
+                }
+            } catch (_: SecurityException) {
+                lines.add("SIM : informations protégées par Android")
+            } catch (_: Exception) {
+                lines.add("SIM : informations indisponibles")
+            }
+        } else {
+            lines.add("SIM : autorisation Téléphone non accordée")
+        }
+
+        return lines.joinToString("\n")
+    }
+
+    private fun refreshDeviceLogHeader() {
+        if (!::engineLogView.isInitialized) return
+        val header = buildDeviceNetworkHeader()
+        if (engineLogLines.isEmpty()) engineLogLines.add(header)
+        else engineLogLines[0] = header
+        engineLogView.text = engineLogLines.joinToString("\n")
+    }
+
+    private fun requestSimPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            Toast.makeText(
+                this,
+                "Autorise l'accès Téléphone pour afficher les opérateurs et les cartes SIM. Le VPN reste utilisable sans cette autorisation.",
+                Toast.LENGTH_LONG
+            ).show()
+            requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), 1101)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1101) refreshDeviceLogHeader()
+    }
+
     // AJOUTER UN JOURNAL
     private fun appendEngineLog(level: Int, message: String) {
         runOnUiThread {
@@ -269,8 +409,12 @@ class MainActivity : Activity() {
                 return@runOnUiThread
             }
 
-            val line = "[NIVEAU $level] $message"
+            val cleanedMessage = message
+                .replace(Regex("(?i)Throne\\s*Core"), "service VPN")
+                .replace(Regex("(?i)ThroneCore"), "service VPN")
+            val line = "[$currentTimeLabel] [NIVEAU $level] $cleanedMessage"
 
+            if (engineLogLines.isEmpty()) engineLogLines.add(buildDeviceNetworkHeader())
             engineLogLines.add(line)
 
             while (engineLogLines.size > 100) {
@@ -285,10 +429,10 @@ class MainActivity : Activity() {
     // EFFACER LES JOURNAUX
     private fun clearEngineLogs() {
         engineLogLines.clear()
+        engineLogLines.add(buildDeviceNetworkHeader())
 
         if (::engineLogView.isInitialized) {
-            engineLogView.text =
-                "En attente des événements ThroneCore..."
+            engineLogView.text = engineLogLines.joinToString("\\n")
         }
     }
 
@@ -669,9 +813,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
 
-        // JOURNAUX THRONECORE
+        // JOURNAUX VPN
         val engineLogTitle = TextView(this).apply {
-            text = "JOURNAUX DU MOTEUR VPN"
+            text = "JOURNAUX VPN"
             textSize = 18f
             gravity = Gravity.CENTER
             setTextColor(accentColor)
@@ -679,7 +823,7 @@ class MainActivity : Activity() {
         }
 
         engineLogView = TextView(this).apply {
-            text = "En attente des événements ThroneCore..."
+            text = "Informations de l'appareil et du réseau..."
             textSize = 12f
             gravity = Gravity.START
             setTextColor(textColor)
@@ -859,11 +1003,7 @@ class MainActivity : Activity() {
         engineLogView.apply {
             typeface = android.graphics.Typeface.MONOSPACE
             setTextColor(android.graphics.Color.rgb(110, 255, 190))
-            text = "APPAREIL : ${Build.MANUFACTURER} ${Build.MODEL}\n" +
-                "ANDROID : ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
-                "XXX-CORE VPN : v$appVersion\n" +
-                "────────────────────────\n" +
-                "XXX-CORE VPN · JOURNAUX\nEn attente des événements du moteur..."
+            text = buildDeviceNetworkHeader() + "\n────────────────────────\nXXX-CORE VPN · JOURNAUX"
         }
         engineLogScroll.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         logsCard.addView(engineLogTitle)
@@ -889,6 +1029,8 @@ class MainActivity : Activity() {
         logsTab.setOnClickListener {
             homeViews.forEach { it.visibility = View.GONE }
             logsCard.visibility = View.VISIBLE
+            refreshDeviceLogHeader()
+            requestSimPermissionIfNeeded()
             homeTab.alpha = 0.65f
             logsTab.alpha = 1f
         }
@@ -976,6 +1118,7 @@ class MainActivity : Activity() {
         rootLayout.addView(drawerScrollView, drawerParams)
 
         setContentView(rootLayout)
+        refreshDeviceLogHeader()
     }
 
     private fun returnToPreviousSection() {
@@ -1442,7 +1585,7 @@ class MainActivity : Activity() {
             }
 
             updateConnectionButton()
-            status.text = "Démarrage du moteur VPN..."
+            status.text = "Démarrage du service VPN..."
 
             Toast.makeText(
                 this,
