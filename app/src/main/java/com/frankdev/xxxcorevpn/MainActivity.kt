@@ -308,7 +308,7 @@ class MainActivity : Activity() {
             "Inconnue"
         }
         val lines = mutableListOf(
-            "[$currentTimeLabel()] Running on $manufacturer $model ($device) Android ${Build.VERSION.RELEASE} API ${Build.VERSION.SDK_INT}",
+            "[${currentTimeLabel()}] Running on $manufacturer $model ($device) Android ${Build.VERSION.RELEASE} API ${Build.VERSION.SDK_INT}",
             "Version : $appVersion Frankdev Build"
         )
 
@@ -412,7 +412,7 @@ class MainActivity : Activity() {
             val cleanedMessage = message
                 .replace(Regex("(?i)Throne\\s*Core"), "service VPN")
                 .replace(Regex("(?i)ThroneCore"), "service VPN")
-            val line = "[$currentTimeLabel] [NIVEAU $level] $cleanedMessage"
+            val line = "[${currentTimeLabel()}] [NIVEAU $level] $cleanedMessage"
 
             if (engineLogLines.isEmpty()) engineLogLines.add(buildDeviceNetworkHeader())
             engineLogLines.add(line)
