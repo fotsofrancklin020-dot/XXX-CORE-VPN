@@ -280,7 +280,7 @@ class FrankVpnService : VpnService() {
         trafficInstance = engine
         trafficMonitoring = true
         trafficHandler.removeCallbacks(trafficPoll)
-        Log.i(TAG, "Compteurs de trafic ThroneCore activés")
+        Log.i(TAG, "Compteurs de trafic VPN activés")
         collectTrafficStats()
     }
 
@@ -363,7 +363,7 @@ class FrankVpnService : VpnService() {
             prefs.getLong(PREF_TOTAL_DOWNLOAD, trafficBaseDownload),
             0L, 0L, true, false
         )
-        Log.i(TAG, "Compteurs de trafic ThroneCore arrêtés")
+        Log.i(TAG, "Compteurs de trafic VPN arrêtés")
     }
 
     /**
@@ -395,7 +395,7 @@ class FrankVpnService : VpnService() {
             }
         })
 
-        Log.i(TAG, "Collecteur de journaux ThroneCore activé")
+        Log.i(TAG, "Collecteur de journaux VPN activé")
     }
 
     /**
@@ -419,7 +419,11 @@ class FrankVpnService : VpnService() {
             return "Détail technique masqué pour protéger la configuration"
         }
 
-        val withoutUuid = line.replace(
+        val withoutEngineName = line
+            .replace(Regex("(?i)Throne\\s*Core"), "service VPN")
+            .replace(Regex("(?i)ThroneCore"), "service VPN")
+
+        val withoutUuid = withoutEngineName.replace(
             Regex(
                 """(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"""
             ),
