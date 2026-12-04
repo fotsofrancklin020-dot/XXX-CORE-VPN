@@ -496,36 +496,68 @@ class MainActivity : Activity() {
             }
         }
 
-        val currentProtocol = prefs.getString("custom_setup_protocol", "")
-        val selectedProtocol = protocolNames.indexOf(currentProtocol).coerceAtLeast(0)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 18, 24, 8)
+            setPadding(22, 10, 22, 8)
         }
         panel.addView(TextView(this).apply {
             text = "SELECT PROTOCOL"
             textSize = 12f
             letterSpacing = 0.12f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(android.graphics.Color.rgb(165, 135, 255))
+            setTextColor(android.graphics.Color.rgb(155, 115, 245))
             setPadding(0, 0, 0, 6)
         })
         panel.addView(TextView(this).apply {
-            text = "Choisis le protocole de ton profil, puis sa sous-variante et son mode DNS."
+            text = "Sélectionne un protocole pour configurer ses variantes et son mode DNS."
             textSize = 14f
-            setTextColor(android.graphics.Color.DKGRAY)
-            setPadding(0, 0, 0, 12)
+            setTextColor(android.graphics.Color.GRAY)
+            setPadding(0, 0, 0, 14)
         })
 
-        AlertDialog.Builder(this)
+        val selectionDialog = AlertDialog.Builder(this)
             .setTitle("CUSTOM SETUP")
-            .setSingleChoiceItems(protocolNames, selectedProtocol) { dialog, which ->
-                val chosen = protocolNames[which]
-                dialog.dismiss()
-                showVariantSelection(chosen, variantsFor(chosen))
-            }
+            .setView(panel)
             .setNegativeButton("FERMER", null)
-            .show()
+            .create()
+
+        protocolNames.forEach { protocolName ->
+            val selected = prefs.getString("custom_setup_protocol", "") == protocolName
+            val item = TextView(this).apply {
+                text = if (selected) "✓   $protocolName" else "      $protocolName"
+                textSize = 15f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(
+                    if (selected) android.graphics.Color.rgb(175, 140, 255)
+                    else android.graphics.Color.WHITE
+                )
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(18, 15, 18, 15)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(
+                        if (selected) android.graphics.Color.rgb(48, 36, 70)
+                        else android.graphics.Color.rgb(35, 37, 48)
+                    )
+                    cornerRadius = 16f * resources.displayMetrics.density
+                    setStroke(
+                        (if (selected) 1.5f else 1f) * resources.displayMetrics.density,
+                        if (selected) android.graphics.Color.rgb(155, 115, 245)
+                        else android.graphics.Color.rgb(65, 67, 82)
+                    )
+                }
+                setOnClickListener {
+                    selectionDialog.dismiss()
+                    showVariantSelection(protocolName, variantsFor(protocolName))
+                }
+            }
+            panel.addView(item, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (8 * resources.displayMetrics.density).toInt()
+            })
+        }
+        selectionDialog.show()
     }
 
     private fun refreshCustomSetupCard() {
