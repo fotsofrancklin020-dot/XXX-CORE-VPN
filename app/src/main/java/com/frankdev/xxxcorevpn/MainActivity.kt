@@ -237,6 +237,39 @@ class MainActivity : Activity() {
             .show()
     }
     private var drawerScrollView: ScrollView? = null
+    private var drawerScrimView: View? = null
+    private var drawerOpen = false
+
+    private fun openNavigationDrawer() {
+        val drawer = drawerScrollView ?: return
+        val scrim = drawerScrimView ?: return
+        drawerOpen = true
+        drawer.visibility = View.VISIBLE
+        scrim.visibility = View.VISIBLE
+        drawer.animate().cancel()
+        scrim.animate().cancel()
+        drawer.translationX = -drawer.width.toFloat()
+        scrim.alpha = 0f
+        scrim.animate().alpha(0.52f).setDuration(180L).start()
+        drawer.animate().translationX(0f).setDuration(220L).start()
+    }
+
+    private fun closeNavigationDrawer() {
+        val drawer = drawerScrollView ?: return
+        val scrim = drawerScrimView ?: return
+        if (!drawerOpen && drawer.visibility != View.VISIBLE) return
+        drawerOpen = false
+        drawer.animate().cancel()
+        scrim.animate().cancel()
+        drawer.animate().translationX(-drawer.width.toFloat()).setDuration(180L)
+            .withEndAction {
+                if (!drawerOpen) drawer.visibility = View.GONE
+            }.start()
+        scrim.animate().alpha(0f).setDuration(180L)
+            .withEndAction {
+                if (!drawerOpen) scrim.visibility = View.GONE
+            }.start()
+    }
 
     // ENREGISTREMENT DU RECEPTEUR
     override fun onStart() {
@@ -678,16 +711,7 @@ class MainActivity : Activity() {
                 cornerRadius = 18f
             }
             setOnClickListener {
-                if (drawerScrollView.visibility == View.VISIBLE) {
-                    drawerScrollView.animate().translationX(-drawerScrollView.width.toFloat()).setDuration(220L)
-                        .withEndAction { drawerScrollView.visibility = View.GONE }.start()
-                } else {
-                    drawerScrollView.visibility = View.VISIBLE
-                    drawerScrollView.translationX = -drawerScrollView.width.toFloat()
-                    drawerScrollView.post {
-                        drawerScrollView.animate().translationX(0f).setDuration(220L).start()
-                    }
-                }
+                if (drawerOpen) closeNavigationDrawer() else openNavigationDrawer()
             }
         }
 
@@ -1107,6 +1131,22 @@ class MainActivity : Activity() {
             )
         )
 
+        val drawerScrim = View(this).apply {
+            visibility = View.GONE
+            alpha = 0f
+            setBackgroundColor(android.graphics.Color.BLACK)
+            setOnClickListener { closeNavigationDrawer() }
+            contentDescription = "Fermer le menu"
+        }
+        drawerScrimView = drawerScrim
+        rootLayout.addView(
+            drawerScrim,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
         val drawerWidth = (248 * resources.displayMetrics.density).toInt()
         drawerScrollView.translationX = -drawerWidth.toFloat()
         val drawerParams = FrameLayout.LayoutParams(
@@ -1136,9 +1176,8 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (drawerScrollView?.visibility == View.VISIBLE) {
-            drawerScrollView?.animate()?.translationX(-drawerScrollView!!.width.toFloat())?.setDuration(180L)
-                ?.withEndAction { drawerScrollView?.visibility = View.GONE }?.start()
+        if (drawerOpen || drawerScrollView?.visibility == View.VISIBLE) {
+            closeNavigationDrawer()
             return
         }
         returnToPreviousSection()
