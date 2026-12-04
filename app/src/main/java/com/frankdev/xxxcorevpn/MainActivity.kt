@@ -196,6 +196,7 @@ class MainActivity : Activity() {
             val host = outbound.optString("server", "Serveur inconnu")
             val port = outbound.optInt("server_port", 0)
             val name = configName.ifBlank { "$host:$port" }
+            val flag = prefs.getString("custom_server_flag", "").orEmpty()
             val state = when {
                 !vpnEngineActive && !vpnStartRequested -> "PRÊT À CONNECTER"
                 vpnTrafficDetected -> "CONNECTÉ"
@@ -203,7 +204,7 @@ class MainActivity : Activity() {
             }
 
             serverCardView.text =
-                "SERVEUR\n🌐  $name\n$protocol  ·  $host:$port\nÉTAT : $state"
+                "SERVEUR\n${if (flag.isNotBlank()) "$flag  " else ""}$name\n$protocol  ·  $host:$port\nÉTAT : $state"
             serverCardView.alpha = 1f
         } catch (_: Exception) {
             serverCardView.text = "SERVEUR\nConfiguration enregistrée mais illisible."
@@ -235,6 +236,129 @@ class MainActivity : Activity() {
                 }
             )
             setStroke((3 * resources.displayMetrics.density).toInt(), android.graphics.Color.rgb(190, 105, 255))
+        }
+    }
+
+
+    private fun showTweakDialog() {
+        val prefs = getPreferences(MODE_PRIVATE)
+        val raw = prefs.getString("imported_vmess_outbound", null)
+        if (raw.isNullOrBlank()) {
+            Toast.makeText(this, "Importe d'abord une configuration.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        try {
+            val outbound = JSONObject(raw)
+            val protocol = outbound.optString("type", "").lowercase()
+            val options = when (protocol) {
+                "vmess" -> arrayOf("TCP / RAW", "WebSocket (WS)", "HTTP", "gRPC", "QUIC", "HTTP Upgrade")
+                "vless" -> arrayOf("TCP / RAW", "WebSocket (WS)", "gRPC", "HTTP Upgrade")
+                else -> {
+                    AlertDialog.Builder(this)
+                        .setTitle("TWEAK · $protocol")
+                        .setMessage("Les modes TWEAK ne sont pas encore configurés pour ce protocole. Aucun paramètre n'a été modifié.")
+                        .setPositiveButton("FERMER", null)
+                        .show()
+                    return
+                }
+            }
+            val values = when (protocol) {
+                "vmess" -> arrayOf("tcp", "ws", "http", "grpc", "quic", "httpupgrade")
+                else -> arrayOf("tcp", "ws", "grpc", "httpupgrade")
+            }
+            val current = outbound.optJSONObject("transport")?.optString("type", "tcp") ?: "tcp"
+            var selected = values.indexOf(current).coerceAtLeast(0)
+            val dialog = AlertDialog.Builder(this)
+                .setTitle("TWEAK · MODE DE CONNEXION")
+                .setSingleChoiceItems(options, selected) { _, which -> selected = which }
+                .setMessage("Choisis uniquement un transport pris en charge par $protocol. Le serveur distant doit accepter ce mode. Les champs Payload HTTP ne sont pas ajoutés automatiquement : ils ne sont pas universels.")
+                .setNegativeButton("ANNULER", null)
+                .setPositiveButton("APPLIQUER") { _, _ ->
+                    try {
+                        val chosen = values[selected]
+                        if (chosen == "tcp") {
+                            outbound.remove("transport")
+                        } else {
+                            val oldTransport = outbound.optJSONObject("transport")
+                            val nextTransport = if (oldTransport?.optString("type") == chosen) {
+                                oldTransport
+                            } else {
+                                JSONObject().put("type", chosen)
+                            }
+                            outbound.put("transport", nextTransport)
+                        }
+                        prefs.edit().putString("imported_vmess_outbound", outbound.toString()).apply()
+                        refreshServerCard()
+                        Toast.makeText(this, "Mode TWEAK enregistré · effet à la prochaine connexion", Toast.LENGTH_LONG).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(this, e.message ?: "Impossible d'enregistrer le mode.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .create()
+            dialog.show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Configuration illisible.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showCustomSetupDialog() {
+        val prefs = getPreferences(MODE_PRIVATE)
+        val raw = prefs.getString("imported_vmess_outbound", null)
+        if (raw.isNullOrBlank()) {
+            Toast.makeText(this, "Importe d'abord une configuration.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        try {
+            val outbound = JSONObject(raw)
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(24, 12, 24, 8)
+            }
+            fun field(hintText: String, value: String, inputType: Int = InputType.TYPE_CLASS_TEXT): EditText {
+                return EditText(this).apply {
+                    hint = hintText
+                    setSingleLine(true)
+                    setText(value)
+                    this.inputType = inputType
+                    textSize = 15f
+                }
+            }
+            val nameInput = field("Nom public du serveur", prefs.getString("imported_vmess_name", "").orEmpty())
+            val flagInput = field("Drapeau (ex. 🇫🇷)", prefs.getString("custom_server_flag", "").orEmpty())
+            val hostInput = field("Adresse du serveur", outbound.optString("server", ""))
+            val portInput = field("Port (1–65535)", outbound.optInt("server_port", 0).takeIf { it > 0 }?.toString().orEmpty(), InputType.TYPE_CLASS_NUMBER)
+            content.addView(nameInput)
+            content.addView(flagInput)
+            content.addView(hostInput)
+            content.addView(portInput)
+
+            AlertDialog.Builder(this)
+                .setTitle("CUSTOM SETUP · SERVEUR")
+                .setMessage("Personnalise le nom, le drapeau et les paramètres réseau publics. Les identifiants restent inchangés et ne sont jamais affichés ici. Modifications appliquées à la prochaine connexion.")
+                .setView(content)
+                .setNegativeButton("ANNULER", null)
+                .setPositiveButton("ENREGISTRER") { _, _ ->
+                    val host = hostInput.text.toString().trim()
+                    val port = portInput.text.toString().trim().toIntOrNull()
+                    if (host.isBlank() || host.any { it.isWhitespace() } || host.contains("://") || port !in 1..65535) {
+                        Toast.makeText(this, "Adresse ou port invalide.", Toast.LENGTH_LONG).show()
+                        return@setPositiveButton
+                    }
+                    outbound.put("server", host)
+                    outbound.put("server_port", port)
+                    prefs.edit()
+                        .putString("imported_vmess_outbound", outbound.toString())
+                        .putString("imported_vmess_name", nameInput.text.toString().trim())
+                        .putString("custom_server_flag", flagInput.text.toString().trim().take(8))
+                        .apply()
+                    refreshServerCard()
+                    Toast.makeText(this, "CUSTOM SETUP enregistré · effet à la prochaine connexion", Toast.LENGTH_LONG).show()
+                }
+                .show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Impossible de lire cette configuration.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -850,6 +974,26 @@ class MainActivity : Activity() {
             }
         }
 
+        // ACCES AUX REGLAGES TWEAK ET CUSTOM SETUP
+        val tweakButton = Button(this).apply {
+            text = "⚡ TWEAK"
+            setOnClickListener { showTweakDialog() }
+        }
+        val customSetupButton = Button(this).apply {
+            text = "⚙ CUSTOM SETUP"
+            setOnClickListener { showCustomSetupDialog() }
+        }
+        val serverToolsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(tweakButton, LinearLayout.LayoutParams(0, (52 * resources.displayMetrics.density).toInt(), 1f).apply {
+                marginEnd = (6 * resources.displayMetrics.density).toInt()
+            })
+            addView(customSetupButton, LinearLayout.LayoutParams(0, (52 * resources.displayMetrics.density).toInt(), 1f).apply {
+                marginStart = (6 * resources.displayMetrics.density).toInt()
+            })
+        }
+
         // INFORMATIONS DE L'APPAREIL
         val appVersion = try {
             packageManager.getPackageInfo(packageName, 0).versionName
@@ -1068,6 +1212,10 @@ class MainActivity : Activity() {
             topMargin = (10 * resources.displayMetrics.density).toInt()
             bottomMargin = (8 * resources.displayMetrics.density).toInt()
         })
+        layout.addView(serverToolsRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = (8 * resources.displayMetrics.density).toInt() })
         layout.addView(connectButton, LinearLayout.LayoutParams(
             (190 * resources.displayMetrics.density).toInt(),
             (190 * resources.displayMetrics.density).toInt()
@@ -1132,7 +1280,7 @@ class MainActivity : Activity() {
         logsCard.visibility = View.GONE
 
         val homeViews = listOf(
-            status, protocolView, serverCardView, deviceInfoView, connectButton,
+            status, protocolView, serverCardView, serverToolsRow, deviceInfoView, connectButton,
             trafficTitle, trafficRowOne, trafficRowTwo,
             trafficTotalCard, trafficRateView, settingsButton
         )
@@ -1196,6 +1344,8 @@ class MainActivity : Activity() {
         }
 
         styleDashboardButton(clearLogsButton, android.graphics.Color.rgb(55, 48, 82))
+        styleDashboardButton(tweakButton, android.graphics.Color.rgb(0, 115, 175))
+        styleDashboardButton(customSetupButton, android.graphics.Color.rgb(105, 55, 175))
         connectButton.apply {
             textSize = 15f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
