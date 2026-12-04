@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private var vpnStartRequested = false
     private var currentUploadRate = 0L
     private var currentDownloadRate = 0L
+    private var vpnTrafficDetected = false
 
     // JOURNAUX THRONECORE
     private lateinit var engineLogView: TextView
@@ -75,10 +76,17 @@ class MainActivity : Activity() {
                             }
                         }
                         vpnEngineActive = connected
+                        if (!connected) {
+                            vpnTrafficDetected = false
+                            currentUploadRate = 0L
+                            currentDownloadRate = 0L
+                        } else {
+                            vpnTrafficDetected = false
+                        }
                         refreshServerCard()
                         vpnStartRequested = false
                         if (::status.isInitialized) {
-                            status.text = if (connected) "Service VPN actif · vérification du trafic" else "VPN déconnecté"
+                            status.text = if (connected) "CONNEXION EN COURS · en attente du trafic" else "PRÊT À CONNECTER"
                         }
                         updateConnectionButton()
                     }
@@ -125,6 +133,15 @@ class MainActivity : Activity() {
             totalTrafficView.text = "Total consommé : ${formatTrafficBytes(upload + download)}"
             currentUploadRate = uploadRate
             currentDownloadRate = downloadRate
+            if (active && uploadRate + downloadRate > 0L) vpnTrafficDetected = true
+            if (!active) vpnTrafficDetected = false
+            if (::status.isInitialized) {
+                status.text = when {
+                    !active -> "PRÊT À CONNECTER"
+                    vpnTrafficDetected -> "CONNECTÉ · trafic VPN détecté"
+                    else -> "CONNEXION EN COURS · en attente du trafic"
+                }
+            }
             uploadRateView.text = "↑ Envoi : ${formatTrafficBytes(uploadRate)}/s"
             downloadRateView.text = "↓ Réception : ${formatTrafficBytes(downloadRate)}/s"
             trafficRateView.text = when {
@@ -179,7 +196,11 @@ class MainActivity : Activity() {
             val host = outbound.optString("server", "Serveur inconnu")
             val port = outbound.optInt("server_port", 0)
             val name = configName.ifBlank { "$host:$port" }
-            val state = if (vpnEngineActive) "CONNECTÉ" else "PRÊT À CONNECTER"
+            val state = when {
+                !vpnEngineActive && !vpnStartRequested -> "PRÊT À CONNECTER"
+                vpnTrafficDetected -> "CONNECTÉ"
+                else -> "CONNEXION EN COURS"
+            }
 
             serverCardView.text =
                 "SERVEUR\n🌐  $name\n$protocol  ·  $host:$port\nÉTAT : $state"
@@ -192,7 +213,7 @@ class MainActivity : Activity() {
 
     private fun updateConnectionButton() {
         val button = vpnButton ?: return
-        val realTraffic = vpnEngineActive && currentUploadRate + currentDownloadRate > 0L
+        val realTraffic = vpnEngineActive && vpnTrafficDetected
         val canStop = vpnEngineActive || vpnStartRequested
         button.text = when {
             realTraffic -> "CONNECTED"
@@ -795,7 +816,7 @@ class MainActivity : Activity() {
 
         // VPN STATUS
         status = TextView(this).apply {
-            text = "VPN déconnecté"
+            text = "PRÊT À CONNECTER"
             textSize = 16f
             gravity = Gravity.CENTER
             setTextColor(textColor)
@@ -949,6 +970,7 @@ class MainActivity : Activity() {
                     vpnStartRequested = false
                     currentUploadRate = 0L
                     currentDownloadRate = 0L
+                    vpnTrafficDetected = false
 
                     clearEngineLogs()
 
@@ -966,6 +988,9 @@ class MainActivity : Activity() {
 
                 } else {
                     vpnStartRequested = true
+                    vpnTrafficDetected = false
+                    currentUploadRate = 0L
+                    currentDownloadRate = 0L
                     updateConnectionButton()
                     status.text = "Demande de connexion VPN..."
                     val vpnIntent =
