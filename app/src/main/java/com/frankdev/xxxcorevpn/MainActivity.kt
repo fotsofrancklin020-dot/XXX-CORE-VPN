@@ -358,6 +358,7 @@ class MainActivity : Activity() {
     private fun showCustomSetupDialog() {
         val prefs = getPreferences(MODE_PRIVATE)
         val protocolNames = arrayOf(
+            "OPENVPN",
             "SSH",
             "V2RAY",
             "VMESS",
@@ -480,6 +481,7 @@ class MainActivity : Activity() {
                 false
             }
             return when (protocol) {
+                "OPENVPN" -> arrayOf("UDP", "TCP", "ADAPTIVE")
                 "SSH" -> arrayOf("SSH standard")
                 "V2RAY" -> arrayOf("VMess", "VLESS", "Trojan")
                 "VMESS" -> if (tlsEnabled && importedType == "vmess") {
@@ -540,7 +542,7 @@ class MainActivity : Activity() {
                     )
                     cornerRadius = 16f * resources.displayMetrics.density
                     setStroke(
-                        (if (selected) 1.5f else 1f) * resources.displayMetrics.density,
+                        ((if (selected) 1.5f else 1f) * resources.displayMetrics.density).toInt(),
                         if (selected) android.graphics.Color.rgb(155, 115, 245)
                         else android.graphics.Color.rgb(65, 67, 82)
                     )
