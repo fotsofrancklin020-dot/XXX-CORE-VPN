@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     private lateinit var uploadRateView: TextView
     private lateinit var downloadRateView: TextView
     private lateinit var protocolView: TextView
+    private lateinit var serverCardView: TextView
 
     private val engineLogReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -74,6 +75,7 @@ class MainActivity : Activity() {
                             }
                         }
                         vpnEngineActive = connected
+                        refreshServerCard()
                         vpnStartRequested = false
                         if (::status.isInitialized) {
                             status.text = if (connected) "Service VPN actif · vérification du trafic" else "VPN déconnecté"
@@ -144,6 +146,49 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
 
     private var shouldRefreshTheme = false
+
+    private fun refreshServerCard() {
+        if (!::serverCardView.isInitialized) return
+
+        val prefs = getPreferences(MODE_PRIVATE)
+        val outboundText = prefs.getString("imported_vmess_outbound", null)
+        val configName = prefs.getString("imported_vmess_name", "").orEmpty()
+
+        if (outboundText.isNullOrBlank()) {
+            serverCardView.text = "SERVEUR\nAucun serveur sélectionné\nImporte une configuration pour commencer."
+            serverCardView.alpha = 0.82f
+            return
+        }
+
+        try {
+            val outbound = JSONObject(outboundText)
+            val type = outbound.optString("type", "unknown").lowercase()
+            val protocol = when (type) {
+                "vmess" -> "VMess"
+                "vless" -> "VLESS"
+                "shadowsocks" -> "Shadowsocks"
+                "trojan" -> "Trojan"
+                "socks" -> "SOCKS"
+                "http" -> "HTTP"
+                "wireguard" -> "WireGuard"
+                "ssh" -> "SSH"
+                "hysteria", "hysteria2" -> "Hysteria"
+                "tuic" -> "TUIC"
+                else -> type.uppercase()
+            }
+            val host = outbound.optString("server", "Serveur inconnu")
+            val port = outbound.optInt("server_port", 0)
+            val name = configName.ifBlank { "$host:$port" }
+            val state = if (vpnEngineActive) "CONNECTÉ" else "PRÊT À CONNECTER"
+
+            serverCardView.text =
+                "SERVEUR\n🌐  $name\n$protocol  ·  $host:$port\nÉTAT : $state"
+            serverCardView.alpha = 1f
+        } catch (_: Exception) {
+            serverCardView.text = "SERVEUR\nConfiguration enregistrée mais illisible."
+            serverCardView.alpha = 0.82f
+        }
+    }
 
     private fun updateConnectionButton() {
         val button = vpnButton ?: return
@@ -769,6 +814,21 @@ class MainActivity : Activity() {
             setTextColor(accentColor)
         }
 
+        // CARTE SERVEUR - ACCUEIL
+        serverCardView = TextView(this).apply {
+            text = "SERVEUR\nAucun serveur sélectionné\nImporte une configuration pour commencer."
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(textColor)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(18, 16, 18, 16)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(20, 29, 48))
+                cornerRadius = 20f
+                setStroke((2 * resources.displayMetrics.density).toInt(), accentColor)
+            }
+        }
+
         // INFORMATIONS DE L'APPAREIL
         val appVersion = try {
             packageManager.getPackageInfo(packageName, 0).versionName
@@ -976,6 +1036,13 @@ class MainActivity : Activity() {
         layout.addView(tabs)
         layout.addView(status)
         layout.addView(protocolView)
+        layout.addView(serverCardView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = (10 * resources.displayMetrics.density).toInt()
+            bottomMargin = (8 * resources.displayMetrics.density).toInt()
+        })
         layout.addView(connectButton, LinearLayout.LayoutParams(
             (190 * resources.displayMetrics.density).toInt(),
             (190 * resources.displayMetrics.density).toInt()
@@ -1040,7 +1107,7 @@ class MainActivity : Activity() {
         logsCard.visibility = View.GONE
 
         val homeViews = listOf(
-            status, protocolView, deviceInfoView, connectButton,
+            status, protocolView, serverCardView, deviceInfoView, connectButton,
             trafficTitle, trafficRowOne, trafficRowTwo,
             trafficTotalCard, trafficRateView, settingsButton
         )
@@ -1159,6 +1226,7 @@ class MainActivity : Activity() {
 
         setContentView(rootLayout)
         refreshDeviceLogHeader()
+        refreshServerCard()
     }
 
     private fun returnToPreviousSection() {
@@ -1251,6 +1319,7 @@ class MainActivity : Activity() {
                                     )
                                     .apply()
 
+                                refreshServerCard()
                                 dialog.dismiss()
                                 showImportedConfig(config)
                             }
@@ -1275,6 +1344,7 @@ class MainActivity : Activity() {
                                     )
                                     .apply()
 
+                                refreshServerCard()
                                 dialog.dismiss()
 
                                 AlertDialog.Builder(this)
@@ -1476,7 +1546,7 @@ class MainActivity : Activity() {
         }
 
         editor.apply()
-
+        refreshServerCard()
 
         AlertDialog.Builder(this)
             .setTitle("XXXCORE importé avec succès")
