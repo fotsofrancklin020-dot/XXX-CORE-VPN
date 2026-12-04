@@ -1545,8 +1545,6 @@ class MainActivity : Activity() {
         }
 
         styleDashboardButton(clearLogsButton, android.graphics.Color.rgb(55, 48, 82))
-        styleDashboardButton(tweakButton, android.graphics.Color.rgb(0, 115, 175))
-        styleDashboardButton(customSetupButton, android.graphics.Color.rgb(105, 55, 175))
         connectButton.apply {
             textSize = 15f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
