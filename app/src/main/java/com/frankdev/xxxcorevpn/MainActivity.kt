@@ -357,132 +357,175 @@ class MainActivity : Activity() {
 
     private fun showCustomSetupDialog() {
         val prefs = getPreferences(MODE_PRIVATE)
-        val raw = prefs.getString("imported_vmess_outbound", null)
-        if (raw.isNullOrBlank()) {
-            Toast.makeText(this, "Importe d'abord une configuration.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        try {
-            val outbound = JSONObject(raw)
-            val type = outbound.optString("type", "").lowercase()
-            val tlsEnabled = outbound.optJSONObject("tls")?.optBoolean("enabled", false) == true
-            val currentTransport = outbound.optJSONObject("transport")?.optString("type", "tcp") ?: "tcp"
-            val protocolNames = arrayOf(
-                "HTTP > DIRECT", "HTTP > PROXY", "SSL > DIRECT", "SSL > PAYLOAD",
-                "SSL > WS PROXY", "CUSTOM SNI", "DNSTT / SLOWDNS", "UDP HYSTERIA",
-                "WIREGUARD", "V2RAY / XRAY", "IMPORTED CONFIG"
-            )
-            val compatible = when {
-                type == "vmess" || type == "vless" -> setOf("CUSTOM SNI", "V2RAY / XRAY", "IMPORTED CONFIG")
-                type == "wireguard" -> setOf("WIREGUARD", "IMPORTED CONFIG")
-                type == "hysteria" || type == "hysteria2" -> setOf("UDP HYSTERIA", "IMPORTED CONFIG")
-                type == "http" -> setOf("HTTP > PROXY", "IMPORTED CONFIG")
-                else -> setOf("IMPORTED CONFIG")
-            }
+        val protocolNames = arrayOf(
+            "SSH",
+            "V2RAY",
+            "VMESS",
+            "VLESS",
+            "TROJAN",
+            "UDP CUSTOM",
+            "UDP REQUEST",
+            "ZIVUDP"
+        )
+        val dnsModes = arrayOf(
+            "NORMAL",
+            "WORKERS",
+            "CDN",
+            "AZURE",
+            "XHTTP",
+            "GRPC",
+            "GCP",
+            "CLOUDFRONT"
+        )
+
+        fun showDnsModeSelection(protocol: String, variant: String) {
+            val currentDns = prefs.getString("custom_setup_dns_mode", "NORMAL")
+            val selectedDns = dnsModes.indexOf(currentDns).coerceAtLeast(0)
             AlertDialog.Builder(this)
-                .setTitle("CUSTOM SETUP · SELECT PROTOCOL")
-                .setItems(protocolNames) { _, which ->
-                    val chosen = protocolNames[which]
-                    if (chosen !in compatible) {
-                        AlertDialog.Builder(this)
-                            .setTitle(chosen)
-                            .setMessage("Ce mode n'est pas encore pris en charge par la configuration importée (${type.uppercase()}) et le moteur actuel. Aucun changement ne sera effectué.")
-                            .setPositiveButton("OK", null)
-                            .show()
-                        return@setItems
-                    }
-                    if (chosen == "IMPORTED CONFIG") {
-                        prefs.edit()
-                            .putString("custom_setup_protocol", chosen)
-                            .putString("custom_setup_variant", "Configuration importée · ${currentTransport.uppercase()}")
-                            .apply()
-                        refreshCustomSetupCard()
-                        Toast.makeText(this, "Configuration importée sélectionnée.", Toast.LENGTH_SHORT).show()
-                        return@setItems
-                    }
-                    if (chosen == "CUSTOM SNI") {
-                        if (!tlsEnabled) {
-                            Toast.makeText(this, "Cette configuration ne possède pas TLS activé.", Toast.LENGTH_LONG).show()
-                            return@setItems
-                        }
-                        val input = EditText(this).apply {
-                            hint = "SNI (ex. example.com)"
-                            setSingleLine(true)
-                            setText(outbound.optJSONObject("tls")?.optString("server_name", "").orEmpty())
-                        }
-                        AlertDialog.Builder(this)
-                            .setTitle("CUSTOM SNI")
-                            .setMessage("Le SNI sera appliqué à la configuration TLS importée.")
-                            .setView(input)
-                            .setNegativeButton("ANNULER", null)
-                            .setPositiveButton("ENREGISTRER") { _, _ ->
-                                val sni = input.text.toString().trim()
-                                if (sni.isBlank() || sni.any { it.isWhitespace() }) {
-                                    Toast.makeText(this, "SNI invalide.", Toast.LENGTH_LONG).show()
-                                    return@setPositiveButton
-                                }
-                                val updated = JSONObject(raw)
-                                updated.optJSONObject("tls")?.put("server_name", sni)
-                                prefs.edit()
-                                    .putString("imported_vmess_outbound", updated.toString())
-                                    .putString("custom_setup_protocol", chosen)
-                                    .putString("custom_setup_variant", "SNI · $sni")
-                                    .apply()
-                                refreshServerCard()
-                                refreshCustomSetupCard()
-                                Toast.makeText(this, "CUSTOM SNI enregistré · prochaine connexion", Toast.LENGTH_LONG).show()
-                            }
-                            .show()
-                        return@setItems
+                .setTitle("CUSTOM SETUP · DNS MODE")
+                .setSingleChoiceItems(dnsModes, selectedDns) { dialog, which ->
+                    val dns = dnsModes[which]
+                    prefs.edit()
+                        .putString("custom_setup_protocol", protocol)
+                        .putString("custom_setup_variant", variant)
+                        .putString("custom_setup_dns_mode", dns)
+                        .apply()
+                    refreshCustomSetupCard()
+                    Toast.makeText(
+                        this,
+                        "Profil enregistré : $protocol · $variant · DNS $dns",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    dialog.dismiss()
+                }
+                .setNegativeButton("RETOUR", null)
+                .show()
+        }
+
+        fun showVariantSelection(protocol: String, variants: Array<String>) {
+            val currentVariant = prefs.getString("custom_setup_variant", "")
+            val selected = variants.indexOf(currentVariant).coerceAtLeast(0)
+            AlertDialog.Builder(this)
+                .setTitle("CUSTOM SETUP · SUB VARIANT")
+                .setSingleChoiceItems(variants, selected) { dialog, which ->
+                    val variant = variants[which]
+                    val importedRaw = prefs.getString("imported_vmess_outbound", null)
+                    if (importedRaw.isNullOrBlank()) {
+                        dialog.dismiss()
+                        showDnsModeSelection(protocol, variant)
+                        return@setSingleChoiceItems
                     }
 
-                    val variants = when (chosen) {
-                        "V2RAY / XRAY" -> if (type == "vmess") {
-                            if (tlsEnabled) arrayOf("TCP / RAW", "WebSocket (WS)", "HTTP", "gRPC", "QUIC", "HTTP Upgrade")
-                            else arrayOf("TCP / RAW", "WebSocket (WS)", "HTTP", "gRPC", "HTTP Upgrade")
-                        } else arrayOf("TCP / RAW", "WebSocket (WS)", "gRPC", "HTTP Upgrade")
-                        "WIREGUARD" -> arrayOf("Configuration WireGuard importée")
-                        "UDP HYSTERIA" -> arrayOf(if (type == "hysteria2") "Hysteria 2 importé" else "Hysteria importé")
-                        "HTTP > PROXY" -> arrayOf("Proxy HTTP importé")
-                        else -> arrayOf("Configuration importée")
-                    }
-                    val values = when (chosen) {
-                        "V2RAY / XRAY" -> if (type == "vmess") {
-                            if (tlsEnabled) arrayOf("tcp", "ws", "http", "grpc", "quic", "httpupgrade")
-                            else arrayOf("tcp", "ws", "http", "grpc", "httpupgrade")
-                        } else arrayOf("tcp", "ws", "grpc", "httpupgrade")
-                        else -> emptyArray()
-                    }
-                    val selectedIndex = values.indexOf(currentTransport).coerceAtLeast(0)
-                    AlertDialog.Builder(this)
-                        .setTitle("CUSTOM SETUP · SUB VARIANT")
-                        .setSingleChoiceItems(variants, selectedIndex.coerceAtMost(variants.lastIndex)) { dialog, selected ->
-                            if (values.isNotEmpty()) {
-                                val transport = values[selected]
-                                val updated = JSONObject(raw)
-                                if (transport == "tcp") updated.remove("transport")
-                                else {
-                                    val old = updated.optJSONObject("transport")
-                                    updated.put("transport", if (old?.optString("type") == transport) old else JSONObject().put("type", transport))
-                                }
-                                prefs.edit().putString("imported_vmess_outbound", updated.toString()).apply()
-                            }
-                            prefs.edit()
-                                .putString("custom_setup_protocol", chosen)
-                                .putString("custom_setup_variant", variants[selected])
-                                .apply()
-                            refreshServerCard()
-                            refreshCustomSetupCard()
-                            Toast.makeText(this, "Sous-variante enregistrée · effet à la prochaine connexion", Toast.LENGTH_LONG).show()
-                            dialog.dismiss()
+                    try {
+                        val imported = JSONObject(importedRaw)
+                        val importedType = imported.optString("type", "").lowercase()
+                        val tlsEnabled = imported.optJSONObject("tls")?.optBoolean("enabled", false) == true
+                        val transport = when (variant) {
+                            "TCP / RAW" -> "tcp"
+                            "WebSocket (WS)" -> "ws"
+                            "HTTP" -> "http"
+                            "gRPC" -> "grpc"
+                            "QUIC" -> "quic"
+                            "HTTP Upgrade" -> "httpupgrade"
+                            else -> null
                         }
-                        .setNegativeButton("ANNULER", null)
-                        .show()
+                        val protocolMatches = when (protocol) {
+                            "VMESS" -> importedType == "vmess"
+                            "VLESS" -> importedType == "vless"
+                            "TROJAN" -> importedType == "trojan"
+                            "SSH" -> importedType == "ssh"
+                            else -> false
+                        }
+
+                        if (transport != null && protocolMatches) {
+                            if (transport == "quic" && !tlsEnabled) {
+                                Toast.makeText(this, "QUIC nécessite TLS activé dans la configuration importée.", Toast.LENGTH_LONG).show()
+                                return@setSingleChoiceItems
+                            }
+                            if (transport == "tcp") {
+                                imported.remove("transport")
+                            } else {
+                                val oldTransport = imported.optJSONObject("transport")
+                                imported.put(
+                                    "transport",
+                                    if (oldTransport?.optString("type") == transport) oldTransport
+                                    else JSONObject().put("type", transport)
+                                )
+                            }
+                            prefs.edit().putString("imported_vmess_outbound", imported.toString()).apply()
+                            refreshServerCard()
+                        }
+
+                        dialog.dismiss()
+                        showDnsModeSelection(protocol, variant)
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "Configuration importée illisible. Le profil n'a pas été modifié.", Toast.LENGTH_LONG).show()
+                    }
                 }
+                .setNegativeButton("ANNULER", null)
                 .show()
-        } catch (_: Exception) {
-            Toast.makeText(this, "Impossible de lire cette configuration.", Toast.LENGTH_SHORT).show()
         }
+
+        fun variantsFor(protocol: String): Array<String> {
+            val importedRaw = prefs.getString("imported_vmess_outbound", null)
+            val importedType = try {
+                if (importedRaw.isNullOrBlank()) "" else JSONObject(importedRaw).optString("type", "").lowercase()
+            } catch (_: Exception) {
+                ""
+            }
+            val tlsEnabled = try {
+                !importedRaw.isNullOrBlank() &&
+                    JSONObject(importedRaw).optJSONObject("tls")?.optBoolean("enabled", false) == true
+            } catch (_: Exception) {
+                false
+            }
+            return when (protocol) {
+                "SSH" -> arrayOf("SSH standard")
+                "V2RAY" -> arrayOf("VMess", "VLESS", "Trojan")
+                "VMESS" -> if (tlsEnabled && importedType == "vmess") {
+                    arrayOf("TCP / RAW", "WebSocket (WS)", "HTTP", "gRPC", "QUIC", "HTTP Upgrade")
+                } else {
+                    arrayOf("TCP / RAW", "WebSocket (WS)", "HTTP", "gRPC", "HTTP Upgrade")
+                }
+                "VLESS" -> arrayOf("TCP / RAW", "WebSocket (WS)", "gRPC", "HTTP Upgrade")
+                "TROJAN" -> arrayOf("TCP / RAW (standard)")
+                "UDP CUSTOM" -> arrayOf("UDP Custom")
+                "UDP REQUEST" -> arrayOf("UDP Request")
+                "ZIVUDP" -> arrayOf("ZIVUDP")
+                else -> arrayOf("Standard")
+            }
+        }
+
+        val currentProtocol = prefs.getString("custom_setup_protocol", "")
+        val selectedProtocol = protocolNames.indexOf(currentProtocol).coerceAtLeast(0)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 18, 24, 8)
+        }
+        panel.addView(TextView(this).apply {
+            text = "SELECT PROTOCOL"
+            textSize = 12f
+            letterSpacing = 0.12f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(android.graphics.Color.rgb(165, 135, 255))
+            setPadding(0, 0, 0, 6)
+        })
+        panel.addView(TextView(this).apply {
+            text = "Choisis le protocole de ton profil, puis sa sous-variante et son mode DNS."
+            textSize = 14f
+            setTextColor(android.graphics.Color.DKGRAY)
+            setPadding(0, 0, 0, 12)
+        })
+
+        AlertDialog.Builder(this)
+            .setTitle("CUSTOM SETUP")
+            .setSingleChoiceItems(protocolNames, selectedProtocol) { dialog, which ->
+                val chosen = protocolNames[which]
+                dialog.dismiss()
+                showVariantSelection(chosen, variantsFor(chosen))
+            }
+            .setNegativeButton("FERMER", null)
+            .show()
     }
 
     private fun refreshCustomSetupCard() {
