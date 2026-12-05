@@ -23,6 +23,7 @@ import java.util.Calendar
 import java.util.Locale
 
 class ExportConfigActivity : Activity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(newBase)) }
 
     private val gold = Color.rgb(255, 190, 35)
     private val cyan = Color.rgb(0, 190, 255)
@@ -279,6 +280,15 @@ class ExportConfigActivity : Activity() {
 
     private fun prepareExport() {
         try {
+            if (options["Password"] != true) {
+                Toast.makeText(
+                    this,
+                    "Active l'option Password et choisis un mot de passe pour protéger les identifiants contenus dans le fichier.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+
             if (
                 options["Password"] == true &&
                 passwordInput.text.isNullOrBlank()
@@ -308,15 +318,15 @@ class ExportConfigActivity : Activity() {
             val payload = JSONObject()
                 .put(
                     "subscription_url",
-                    prefs.getString("subscription_url", "") ?: ""
+                    SecurePreferenceStore.getString(this, "subscription_url", "") ?: ""
                 )
                 .put(
                     "imported_vmess_outbound",
-                    prefs.getString("imported_vmess_outbound", "") ?: ""
+                    SecurePreferenceStore.getString(this, "imported_vmess_outbound", "") ?: ""
                 )
                 .put(
                     "imported_vmess_name",
-                    prefs.getString("imported_vmess_name", "") ?: ""
+                    SecurePreferenceStore.getString(this, "imported_vmess_name", "") ?: ""
                 )
                 .put(
                     "protextras",
@@ -334,19 +344,19 @@ class ExportConfigActivity : Activity() {
             if (options["Export Custom Server"] == true) {
                 payload.put(
                     "udp_server",
-                    prefs.getString("udp_server", "") ?: ""
+                    SecurePreferenceStore.getString(this, "udp_server", "") ?: ""
                 )
                 payload.put(
                     "udp_username",
-                    prefs.getString("udp_username", "") ?: ""
+                    SecurePreferenceStore.getString(this, "udp_username", "") ?: ""
                 )
                 payload.put(
                     "udp_password",
-                    prefs.getString("udp_password", "") ?: ""
+                    SecurePreferenceStore.getString(this, "udp_password", "") ?: ""
                 )
                 payload.put(
                     "udp_sni",
-                    prefs.getString("udp_sni", "") ?: ""
+                    SecurePreferenceStore.getString(this, "udp_sni", "") ?: ""
                 )
             }
 

@@ -654,6 +654,7 @@
           <thead>
             <tr>
               <th>Utilisateur</th>
+              <th>Access Mode</th>
               <th>État</th>
               <th>Présence VPN</th>
               <th>Création</th>
@@ -663,7 +664,7 @@
 
           <tbody id="clientsBody">
             <tr>
-              <td colspan="5" class="empty">Chargement…</td>
+              <td colspan="6" class="empty">Chargement…</td>
             </tr>
           </tbody>
         </table>
@@ -672,6 +673,22 @@
       </section>
 
     </section>
+
+
+      <!-- FREE VPN SESSIONS - INDEPENDENT FROM SUBSCRIPTIONS -->
+      <section class="panel" style="margin-top:20px">
+        <div class="toolbar">
+          <h2>FREE VPN sessions</h2>
+          <button id="refreshFreeSessionsBtn" class="secondary" type="button">Refresh FREE sessions</button>
+        </div>
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th>Profile</th><th>Username</th><th>Server</th><th>Access Mode</th><th>Protocol</th><th>Status</th><th>Last Event</th></tr></thead>
+            <tbody id="freeSessionsBody"><tr><td colspan="7" class="empty">Loading FREE sessions…</td></tr></tbody>
+          </table>
+        </div>
+        <div id="freeSessionsMessage" class="notice" role="status"></div>
+      </section>
 
     <!-- PIED DE PAGE -->
 
@@ -821,6 +838,7 @@
 
       loadDashboard();
       loadRegistrationRequests();
+      loadFreeVpnSessions();
     }
 
     // CONNEXION ADMINISTRATEUR
@@ -864,7 +882,7 @@
     async function loadDashboard() {
       $("dashboardMessage").textContent = "";
       $("clientsBody").innerHTML =
-        '<tr><td colspan="5" class="empty">Chargement…</td></tr>';
+        '<tr><td colspan="6" class="empty">Chargement…</td></tr>';
 
       try {
         const [clientsData, onlineData] = await Promise.all([
@@ -892,7 +910,7 @@
 
         if (!clients.length) {
           $("clientsBody").innerHTML =
-            '<tr><td colspan="5" class="empty">Aucun client enregistré.</td></tr>';
+            '<tr><td colspan="6" class="empty">Aucun client enregistré.</td></tr>';
 
           return;
         }
@@ -901,6 +919,7 @@
           ...clients.map(client => {
             const tr = document.createElement("tr");
             const username = document.createElement("td");
+            const accessMode = document.createElement("td");
             const state = document.createElement("td");
             const presenceCell = document.createElement("td");
             const created = document.createElement("td");
@@ -908,6 +927,8 @@
             const pill = document.createElement("span");
 
             username.textContent = client.username || "—";
+            accessMode.textContent = client.access_mode || "UNPAID";
+            accessMode.className = "status" + (client.access_mode === "PAID" ? "" : " off");
 
             pill.className = "status" + (
               client.active ? "" : " off"
@@ -966,6 +987,7 @@
 
             tr.append(
               username,
+              accessMode,
               state,
               presenceCell,
               created,
@@ -978,11 +1000,55 @@
 
       } catch (error) {
         $("clientsBody").innerHTML =
-          '<tr><td colspan="5" class="empty">Impossible de charger les clients.</td></tr>';
+          '<tr><td colspan="6" class="empty">Impossible de charger les clients.</td></tr>';
 
         $("dashboardMessage").textContent = error.message;
       }
     }
+
+
+    // FREE VPN sessions - isolated from paid accounts and subscriptions.
+    async function loadFreeVpnSessions() {
+      const body = $("freeSessionsBody");
+      const message = $("freeSessionsMessage");
+      if (!body || !message) return;
+      body.replaceChildren();
+      message.textContent = "";
+      try {
+        const result = await api("/admin/free-vpn-sessions");
+        const sessions = Array.isArray(result.sessions) ? result.sessions : [];
+        if (!sessions.length) {
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.colSpan = 7; cell.className = "empty";
+          cell.textContent = "No FREE VPN sessions recorded.";
+          row.append(cell); body.append(row); return;
+        }
+        for (const session of sessions) {
+          const row = document.createElement("tr");
+          for (const value of [session.profile_name || "—", session.username || "—", session.server_address || "—", "FREE", session.protocol || "—"]) {
+            const cell = document.createElement("td");
+            cell.textContent = String(value); row.append(cell);
+          }
+          const statusCell = document.createElement("td");
+          const badge = document.createElement("span");
+          const state = session.presence_status || "offline";
+          badge.className = "status" + (state === "active" ? "" : " off");
+          badge.textContent = state.toUpperCase();
+          statusCell.append(badge); row.append(statusCell);
+          const dateCell = document.createElement("td");
+          dateCell.textContent = formatDate(session.last_seen_at);
+          row.append(dateCell); body.append(row);
+        }
+      } catch (error) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 7; cell.className = "empty";
+        cell.textContent = "Unable to load FREE sessions. Apply migration 0003 if it is not installed.";
+        row.append(cell); body.append(row); message.textContent = error.message;
+      }
+    }
+    $("refreshFreeSessionsBtn").addEventListener("click", loadFreeVpnSessions);
 
     // DEMANDES D'INSCRIPTION
 
@@ -1499,6 +1565,7 @@
     $("refreshBtn").addEventListener("click", () => {
       loadDashboard();
       loadRegistrationRequests();
+      loadFreeVpnSessions();
     });
 
     $("refreshRequestsBtn").addEventListener(

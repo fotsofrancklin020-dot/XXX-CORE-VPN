@@ -22,6 +22,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 class AdminActivity : Activity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(newBase)) }
 
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -34,6 +35,7 @@ class AdminActivity : Activity() {
     private lateinit var createClientButton: Button
     private lateinit var requestsContainer: LinearLayout
     private lateinit var clientsContainer: LinearLayout
+    private lateinit var chatInboxContainer: LinearLayout
 
     private val backgroundColor = Color.rgb(12, 10, 35)
     private val accentColor = Color.rgb(0, 210, 255)
@@ -195,6 +197,25 @@ class AdminActivity : Activity() {
         }
         contentLayout.addView(clientsContainer)
 
+        contentLayout.addView(space(24))
+        contentLayout.addView(sectionTitle("XXX-CORE CHAT — SUPPORT MONDIAL"))
+        val chatDescription = TextView(this).apply {
+            text = "Réponds aux messages des utilisateurs depuis ton espace administrateur."
+            textSize = 12f
+            setTextColor(Color.LTGRAY)
+            gravity = Gravity.CENTER
+        }
+        contentLayout.addView(chatDescription, params(0, 48))
+        val refreshChatButton = createButton("ACTUALISER LA MESSAGERIE", accentColor) {
+            loadChatInbox()
+        }
+        contentLayout.addView(refreshChatButton, params(0, 50))
+        contentLayout.addView(space(10))
+        chatInboxContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        contentLayout.addView(chatInboxContainer)
+
         val logoutButton = createButton(
             "DÉCONNEXION ADMINISTRATEUR",
             redColor
@@ -289,6 +310,155 @@ class AdminActivity : Activity() {
                         error.message ?: "Chargement impossible."
                     refreshButton.isEnabled = true
                     createClientButton.isEnabled = true
+                }
+            }
+        }
+    }
+
+    // XXX-CORE CHAT — ADMIN INBOX
+
+    private fun loadChatInbox() {
+        if (!::chatInboxContainer.isInitialized) return
+        chatInboxContainer.removeAllViews()
+        val loading = TextView(this).apply {
+            text = "Chargement de XXX-CORE Chat..."
+            setTextColor(Color.LTGRAY)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        chatInboxContainer.addView(loading)
+        executor.execute {
+            try {
+                val conversations = AdminAuthManager.getChatInbox(this)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    chatInboxContainer.removeAllViews()
+                    if (conversations.isEmpty()) {
+                        chatInboxContainer.addView(TextView(this).apply {
+                            text = "Aucun message pour le moment."
+                            setTextColor(Color.LTGRAY)
+                            gravity = Gravity.CENTER
+                            setPadding(0, dp(12), 0, dp(12))
+                        })
+                    } else {
+                        conversations.forEach { conversation ->
+                            val item = createButton(
+                                "👤 ${conversation.username}\n${conversation.lastMessage.take(100)}",
+                                purpleColor
+                            ) { openAdminChatConversation(conversation.id, conversation.username) }
+                            item.isAllCaps = false
+                            chatInboxContainer.addView(item, params(0, 66))
+                            chatInboxContainer.addView(space(8))
+                        }
+                    }
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    chatInboxContainer.removeAllViews()
+                    chatInboxContainer.addView(TextView(this).apply {
+                        text = error.message ?: "Boîte XXX-CORE Chat indisponible."
+                        setTextColor(Color.RED)
+                        gravity = Gravity.CENTER
+                    })
+                }
+            }
+        }
+    }
+
+    private fun openAdminChatConversation(conversationId: String, username: String) {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val history = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val historyScroll = ScrollView(this).apply {
+            addView(history)
+        }
+        panel.addView(historyScroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(300)
+        ))
+        val input = EditText(this).apply {
+            hint = "Écrire à $username..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            setBackgroundTintList(android.content.res.ColorStateList.valueOf(accentColor))
+        }
+        panel.addView(input, params(0, 52))
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("XXX-CORE Chat · $username")
+            .setView(panel)
+            .setNegativeButton("FERMER", null)
+            .setNeutralButton("ACTUALISER", null)
+            .setPositiveButton("ENVOYER", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val message = input.text.toString().trim()
+                if (message.isEmpty()) {
+                    input.error = "Écris un message."
+                } else {
+                    executor.execute {
+                        try {
+                            AdminAuthManager.sendChatMessage(this, conversationId, message)
+                            runOnUiThread {
+                                input.text.clear()
+                                loadAdminChatMessages(conversationId, history, historyScroll)
+                                loadChatInbox()
+                            }
+                        } catch (error: Exception) {
+                            runOnUiThread {
+                                Toast.makeText(this, error.message ?: "Envoi impossible.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                loadAdminChatMessages(conversationId, history, historyScroll)
+            }
+        }
+        dialog.show()
+        loadAdminChatMessages(conversationId, history, historyScroll)
+    }
+
+    private fun loadAdminChatMessages(
+        conversationId: String,
+        history: LinearLayout,
+        historyScroll: ScrollView
+    ) {
+        executor.execute {
+            try {
+                val messages = AdminAuthManager.getChatMessages(this, conversationId)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    history.removeAllViews()
+                    messages.forEach { message ->
+                        val bubble = TextView(this).apply {
+                            text = "${message.sender}:\n${message.body}"
+                            textSize = 14f
+                            setTextColor(Color.WHITE)
+                            setPadding(dp(12), dp(10), dp(12), dp(10))
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(12).toFloat()
+                                setColor(if (message.isAdmin) purpleColor else Color.rgb(38, 42, 62))
+                            }
+                        }
+                        val lp = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            bottomMargin = dp(8)
+                        }
+                        history.addView(bubble, lp)
+                    }
+                    historyScroll.post { historyScroll.fullScroll(View.FOCUS_DOWN) }
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, error.message ?: "Lecture des messages impossible.", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
@@ -752,16 +922,21 @@ class AdminActivity : Activity() {
         statusText.text = "Déconnexion en cours..."
 
         executor.execute {
-            try {
-                AdminAuthManager.logout(this)
+            val revoked = try {
+                AdminAuthManager.logout(applicationContext)
+            } catch (_: Exception) {
+                false
+            }
 
-                runOnUiThread {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+
+                if (revoked) {
                     returnToLogin("Session administrateur fermée.")
-                }
-            } catch (error: Exception) {
-                runOnUiThread {
+                } else {
+                    // The encrypted token is retained for a later retry.
                     statusText.text =
-                        error.message ?: "Déconnexion impossible."
+                        "Révocation serveur non confirmée. Réessaie lorsque la connexion sera rétablie."
                 }
             }
         }

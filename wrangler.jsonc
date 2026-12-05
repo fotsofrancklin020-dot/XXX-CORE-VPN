@@ -16,6 +16,9 @@
       "database_id": "220a228e-33f2-41e1-abbe-5187ad15c9fa"
     }
   ],
+  "previews": {
+    "d1_databases": []
+  },
   "observability": {
     "logs": {
       "enabled": true,
@@ -27,9 +30,6 @@
       "enabled": false,
       "head_sampling_rate": 1,
       "persist": true
-    },
-    "issue_detection": {
-      "enabled": false
     }
   }
 }

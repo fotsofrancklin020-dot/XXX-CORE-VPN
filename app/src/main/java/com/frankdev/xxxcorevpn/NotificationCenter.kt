@@ -1,0 +1,175 @@
+package com.frankdev.xxxcorevpn
+
+import android.app.AlertDialog
+import android.content.Context
+import android.util.Log
+import android.view.ViewGroup
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Local history of VPN session events. Only non-secret connection metadata is stored. */
+object NotificationCenter {
+    private const val TAG = "NotificationCenter"
+    private const val PREFS_NAME = "xxx_core_app_notifications"
+    private const val EVENTS_KEY = "events"
+    private const val MAX_EVENTS = 50
+
+    data class SessionDetails(
+        val accessMode: String,
+        val profileName: String,
+        val protocol: String,
+        val serverAddress: String,
+        val username: String
+    )
+
+    fun createSessionDetails(
+        outboundJson: String,
+        requestedProfileName: String,
+        isFree: Boolean
+    ): SessionDetails {
+        return try {
+            val outbound = JSONObject(outboundJson)
+            val host = outbound.optString("server", "").trim()
+            val port = outbound.optInt("server_port", 0)
+            val serverAddress = when {
+                host.isBlank() -> ""
+                port in 1..65535 -> "$host:$port"
+                else -> host
+            }
+            val nestedUsername = outbound.optJSONArray("users")
+                ?.optJSONObject(0)?.optString("name").orEmpty()
+            val username = sequenceOf(
+                outbound.optString("username", ""),
+                outbound.optString("user", ""),
+                nestedUsername
+            ).firstOrNull { it.isNotBlank() }?.take(64).orEmpty()
+
+            SessionDetails(
+                accessMode = if (isFree) "FREE" else "PAID",
+                profileName = requestedProfileName.trim().take(80).ifBlank { "Custom Profile" },
+                protocol = outbound.optString("type", "unknown")
+                    .trim().uppercase(Locale.ROOT).take(32).ifBlank { "UNKNOWN" },
+                serverAddress = serverAddress.take(255),
+                username = username
+            )
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to parse safe VPN session metadata", error)
+            SessionDetails(
+                accessMode = if (isFree) "FREE" else "PAID",
+                profileName = requestedProfileName.trim().take(80).ifBlank { "Custom Profile" },
+                protocol = "UNKNOWN",
+                serverAddress = "",
+                username = ""
+            )
+        }
+    }
+
+    fun record(context: Context, connected: Boolean, details: SessionDetails) {
+        try {
+            val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existing = JSONArray(preferences.getString(EVENTS_KEY, "[]") ?: "[]")
+            val updated = JSONArray()
+            updated.put(
+                JSONObject()
+                    .put("event", if (connected) "CONNECTED" else "DISCONNECTED")
+                    .put("access_mode", details.accessMode)
+                    .put("profile_name", details.profileName)
+                    .put("protocol", details.protocol)
+                    .put("server_address", details.serverAddress)
+                    .put("username", details.username)
+                    .put("timestamp", System.currentTimeMillis())
+            )
+            for (index in 0 until minOf(existing.length(), MAX_EVENTS - 1)) {
+                existing.optJSONObject(index)?.let { updated.put(it) }
+            }
+            check(preferences.edit().putString(EVENTS_KEY, updated.toString()).commit()) {
+                "Unable to persist VPN notification history"
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to record VPN notification", error)
+        }
+    }
+
+    fun show(context: Context) {
+        val events = try {
+            JSONArray(
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(EVENTS_KEY, "[]") ?: "[]"
+            )
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to read VPN notification history", error)
+            JSONArray()
+        }
+
+        val content = StringBuilder()
+        if (events.length() == 0) {
+            content.append("Aucune notification pour le moment.")
+        } else {
+            val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault())
+            for (index in 0 until events.length()) {
+                val event = events.optJSONObject(index) ?: continue
+                val timestamp = event.optLong("timestamp", 0L)
+                content.append(event.optString("event", "EVENT"))
+                    .append(" · ").append(event.optString("access_mode", ""))
+                    .append('\n')
+                    .append("Profil : ").append(event.optString("profile_name", "—"))
+                    .append('\n')
+                    .append("Protocole : ").append(event.optString("protocol", "—"))
+                    .append('\n')
+                val server = event.optString("server_address", "")
+                if (server.isNotBlank()) content.append("Serveur : ").append(server).append('\n')
+                val username = event.optString("username", "")
+                if (username.isNotBlank()) content.append("Utilisateur : ").append(username).append('\n')
+                if (timestamp > 0L) {
+                    content.append("Date : ").append(dateFormat.format(Date(timestamp))).append('\n')
+                }
+                content.append('\n')
+            }
+        }
+
+        val message = TextView(context).apply {
+            text = content.toString()
+            textSize = 14f
+            setPadding(20, 12, 20, 12)
+            setTextIsSelectable(true)
+        }
+        val scroll = ScrollView(context).apply {
+            addView(
+                message,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        AlertDialog.Builder(context)
+            .setTitle("NOTIFICATIONS · XXX-CORE VPN")
+            .setView(scroll)
+            .setPositiveButton("FERMER", null)
+            .setNeutralButton("EFFACER") { _, _ ->
+                AlertDialog.Builder(context)
+                    .setTitle("EFFACER L'HISTORIQUE ?")
+                    .setMessage("Les notifications locales de connexion et déconnexion seront supprimées.")
+                    .setNegativeButton("ANNULER", null)
+                    .setPositiveButton("EFFACER") { _, _ ->
+                        val cleared = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit().remove(EVENTS_KEY).commit()
+                        ToastMessage.show(context, if (cleared) "Historique effacé" else "Impossible d'effacer l'historique")
+                    }
+                    .show()
+            }
+            .show()
+    }
+
+    private object ToastMessage {
+        fun show(context: Context, message: String) {
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+}

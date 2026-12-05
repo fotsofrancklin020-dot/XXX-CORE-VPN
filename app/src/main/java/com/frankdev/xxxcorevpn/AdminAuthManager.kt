@@ -43,6 +43,7 @@ object AdminAuthManager {
 
     // ADMIN LOGIN
 
+    @Synchronized
     fun login(context: Context, adminSecret: String) {
         require(adminSecret.isNotBlank()) {
             "Entrez la clé administrateur."
@@ -68,7 +69,44 @@ object AdminAuthManager {
             )
         }
 
-        saveToken(context, token)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val hasPreviousCredential =
+            prefs.contains(TOKEN_CIPHER) || prefs.contains(TOKEN_IV)
+
+        // Never overwrite an earlier administrator credential: revoke its
+        // server session first, or revoke the newly issued token and abort.
+        if (hasPreviousCredential && !logout(context)) {
+            revokeIssuedToken(token)
+            throw IllegalStateException(
+                "Ancienne session administrateur non révoquée. Connexion annulée."
+            )
+        }
+
+        try {
+            saveToken(context, token)
+        } catch (storageError: Exception) {
+            revokeIssuedToken(token)
+            throw IllegalStateException(
+                "Session administrateur impossible à enregistrer de façon sécurisée.",
+                storageError
+            )
+        }
+    }
+
+    private fun revokeIssuedToken(token: String) {
+        try {
+            val response = request(
+                "/admin/logout",
+                "POST",
+                JSONObject(),
+                token
+            )
+            check(response.optString("status") == "logged_out") {
+                "Révocation de la nouvelle session administrateur non confirmée."
+            }
+        } catch (error: AdminAuthException) {
+            if (error.httpCode != 401 && error.httpCode != 403) throw error
+        }
     }
 
     // VERIFY SESSION
@@ -291,6 +329,67 @@ object AdminAuthManager {
         )
     }
 
+data class AdminChatConversation(
+    val id: String,
+    val username: String,
+    val lastMessage: String,
+    val lastMessageAt: Long
+)
+
+data class AdminChatMessage(
+    val sender: String,
+    val body: String,
+    val createdAt: Long,
+    val isAdmin: Boolean
+)
+
+    // XXX-CORE CHAT ADMIN
+
+    fun getChatInbox(context: Context): List<AdminChatConversation> {
+        val response = request("/admin/chat/inbox", "GET", null, requireToken(context))
+        val array = response.optJSONArray("conversations") ?: JSONArray()
+        return (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            AdminChatConversation(
+                id = item.optString("conversation_id"),
+                username = item.optString("username", "Utilisateur"),
+                lastMessage = item.optString("last_message"),
+                lastMessageAt = item.optLong("last_message_at")
+            )
+        }
+    }
+
+    fun getChatMessages(context: Context, conversationId: String): List<AdminChatMessage> {
+        validateId(conversationId)
+        val encoded = java.net.URLEncoder.encode(conversationId, "UTF-8")
+        val response = request(
+            "/admin/chat/messages?conversation_id=$encoded",
+            "GET",
+            null,
+            requireToken(context)
+        )
+        val array = response.optJSONArray("messages") ?: JSONArray()
+        return (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            AdminChatMessage(
+                sender = item.optString("sender_username"),
+                body = item.optString("body"),
+                createdAt = item.optLong("created_at"),
+                isAdmin = item.optString("sender_role") == "admin"
+            )
+        }
+    }
+
+    fun sendChatMessage(context: Context, conversationId: String, message: String) {
+        validateId(conversationId)
+        val cleanMessage = message.trim()
+        require(cleanMessage.isNotEmpty() && cleanMessage.length <= 4000) {
+            "Le message doit contenir entre 1 et 4000 caractères."
+        }
+        val body = JSONObject().put("conversation_id", conversationId).put("message", cleanMessage)
+        request("/admin/chat/messages", "POST", body, requireToken(context))
+    }
+
     // UUID VALIDATION
 
     private fun validateId(id: String) {
@@ -307,23 +406,45 @@ object AdminAuthManager {
 
     // ADMIN LOGOUT
 
-    fun logout(context: Context) {
-        val token = loadToken(context)
-
-        if (token == null) {
-            clearToken(context)
-            return
+    @Synchronized
+    fun logout(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val token = try {
+            loadToken(context)
+        } catch (_: Exception) {
+            return false
         }
 
-        try {
-            request(
+        if (token == null) {
+            // Do not silently erase a partial/corrupt credential: the server
+            // session may still exist and cannot be revoked without its token.
+            return !prefs.contains(TOKEN_CIPHER) && !prefs.contains(TOKEN_IV)
+        }
+
+        return try {
+            val response = request(
                 "/admin/logout",
                 "POST",
                 JSONObject(),
                 token
             )
-        } finally {
-            clearToken(context)
+            if (response.optString("status") == "logged_out") {
+                clearToken(context)
+                true
+            } else {
+                false
+            }
+        } catch (error: AdminAuthException) {
+            if (error.httpCode == 401 || error.httpCode == 403) {
+                // Server confirms this credential is no longer authorized.
+                clearToken(context)
+                true
+            } else {
+                // Preserve the encrypted token so the administrator can retry.
+                false
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -454,7 +575,10 @@ object AdminAuthManager {
                     cipher.iv, Base64.NO_WRAP
                 )
             )
-            .apply()
+            .commit()
+            .also { committed ->
+                check(committed) { "Impossible d'enregistrer la session administrateur de façon sécurisée." }
+            }
     }
 
     private fun loadToken(context: Context): String? {
@@ -463,50 +587,41 @@ object AdminAuthManager {
             Context.MODE_PRIVATE
         )
 
-        val encryptedText =
-            prefs.getString(TOKEN_CIPHER, null) ?: return null
+        val encryptedText = prefs.getString(TOKEN_CIPHER, null)
+        val ivText = prefs.getString(TOKEN_IV, null)
+        if (encryptedText == null && ivText == null) return null
 
-        val ivText =
-            prefs.getString(TOKEN_IV, null) ?: return null
-
-        return try {
-            val encrypted = Base64.decode(
-                encryptedText, Base64.NO_WRAP
-            )
-
-            val iv = Base64.decode(
-                ivText, Base64.NO_WRAP
-            )
-
-            val cipher = Cipher.getInstance(
-                "AES/GCM/NoPadding"
-            )
-
-            cipher.init(
-                Cipher.DECRYPT_MODE,
-                getOrCreateSecretKey(),
-                GCMParameterSpec(128, iv)
-            )
-
-            String(
-                cipher.doFinal(encrypted),
-                Charsets.UTF_8
-            )
-
-        } catch (_: Exception) {
-            clearToken(context)
-            null
+        require(!encryptedText.isNullOrBlank() && !ivText.isNullOrBlank()) {
+            "Jeton administrateur incomplet : conservation pour diagnostic sécurisé."
         }
+
+        val encrypted = Base64.decode(encryptedText, Base64.NO_WRAP)
+        val iv = Base64.decode(ivText, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            getOrCreateSecretKey(),
+            GCMParameterSpec(128, iv)
+        )
+        val token = String(cipher.doFinal(encrypted), Charsets.UTF_8)
+        require(token.matches(Regex("[a-f0-9]{64}"))) {
+            "Jeton administrateur illisible : conservation pour diagnostic sécurisé."
+        }
+        return token
     }
 
     private fun clearToken(context: Context) {
-        context.getSharedPreferences(
+        val cleared = context.getSharedPreferences(
             PREFS_NAME,
             Context.MODE_PRIVATE
         ).edit()
             .remove(TOKEN_CIPHER)
             .remove(TOKEN_IV)
-            .apply()
+            .commit()
+
+        check(cleared) {
+            "Impossible de confirmer la suppression du jeton administrateur."
+        }
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
