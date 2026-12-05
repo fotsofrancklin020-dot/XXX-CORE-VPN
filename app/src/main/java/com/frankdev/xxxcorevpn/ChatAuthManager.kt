@@ -17,6 +17,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 data class ChatConversation(val id:String,val title:String,val lastMessage:String)
 data class ChatMessage(val sender:String,val body:String,val createdAt:Long,val admin:Boolean)
+data class ChatPresence(val onlineUsers:List<String>,val onlineCount:Int)
 
 object ChatAuthManager {
  private const val BASE="https://frankdev-xxxcore-server.fotsofrancklin020.workers.dev"
@@ -35,6 +36,12 @@ object ChatAuthManager {
   }
  }
  fun hasSession(context:Context)=load(context)!=null
+ fun presence(context:Context):ChatPresence {
+  val r=request("/chat/presence",null,token(context))
+  val a=r.optJSONArray("online_users") ?: JSONArray()
+  val names=(0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.optString("username")?.takeIf { it.isNotBlank() } }
+  return ChatPresence(names,r.optInt("online_count",names.size))
+ }
  fun conversations(context:Context):List<ChatConversation> {
   val a=request("/chat/conversations",null,token(context)).optJSONArray("conversations") ?: JSONArray()
   return (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { ChatConversation(it.optString("id"),it.optString("title","Conversation"),it.optString("last_message")) } }
