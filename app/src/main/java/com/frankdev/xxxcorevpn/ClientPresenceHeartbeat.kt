@@ -48,7 +48,7 @@ object ClientPresenceHeartbeat {
                     // Network loss must not be mistaken for server-side revocation.
                     Log.w(TAG, "Vérification de présence impossible (réseau)", error)
                 }
-            }, INTERVAL_SECONDS, INTERVAL_SECONDS, TimeUnit.SECONDS)
+            }, 0L, INTERVAL_SECONDS, TimeUnit.SECONDS)
 
             Log.i(TAG, "Heartbeat de session démarré")
         }
