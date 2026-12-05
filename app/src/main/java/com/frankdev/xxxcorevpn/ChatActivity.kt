@@ -8,6 +8,9 @@ import android.os.Looper
 import android.animation.ValueAnimator
 import android.view.animation.LinearInterpolator
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -121,17 +124,52 @@ class ChatActivity : Activity() {
         if (ChatAuthManager.hasSession(this)) inbox() else auth()
     }
 
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun surface() = GradientDrawable().apply {
+        cornerRadius = dp(15).toFloat()
+        setColor(Color.rgb(27, 25, 48))
+        setStroke(dp(1), Color.rgb(67, 55, 112))
+    }
     private fun title(value: String) {
-        root.addView(TextView(this).apply {
-            text = value
-            textSize = 23f
-            setTextColor(Color.rgb(190, 120, 255))
-            setPadding(0, 16, 0, 20)
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(18), 0, dp(22))
+            addView(TextView(this@ChatActivity).apply {
+                text = "XXX-CORE"; textSize = 12f; gravity = Gravity.CENTER
+                setTextColor(Color.rgb(0, 210, 255)); typeface = Typeface.DEFAULT_BOLD
+            })
+            addView(TextView(this@ChatActivity).apply {
+                text = value; textSize = 25f; gravity = Gravity.CENTER
+                setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+                setPadding(0, dp(5), 0, dp(5))
+            })
+            addView(TextView(this@ChatActivity).apply {
+                text = "FRANKDEV BUILD  ·  SUPPORT MONDIAL"; textSize = 10f
+                gravity = Gravity.CENTER; setTextColor(Color.rgb(170, 150, 210))
+            })
         })
     }
-
     private fun button(value: String, action: () -> Unit) {
-        root.addView(Button(this).apply { text = value; setOnClickListener { action() } })
+        root.addView(Button(this).apply {
+            text = value; isAllCaps = false; textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(91, 48, 190), Color.rgb(0, 145, 210))).apply { cornerRadius = dp(14).toFloat() }
+            setOnClickListener { action() }
+        }.also { it.layoutParams = LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8); bottomMargin = dp(5) } })
+    }
+    private fun styleInput(input: EditText) {
+        input.setTextColor(Color.WHITE); input.setHintTextColor(Color.rgb(150, 145, 175))
+        input.textSize = 15f; input.background = surface()
+        input.setPadding(dp(16), dp(12), dp(16), dp(12))
+    }
+    private fun sectionLabel(value: String) {
+        root.addView(TextView(this).apply {
+            text = value; textSize = 11f; letterSpacing = 0.12f
+            typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(0, 210, 255))
+            setPadding(dp(4), dp(18), dp(4), dp(8))
+        })
     }
 
     private fun auth() {
@@ -139,10 +177,12 @@ class ChatActivity : Activity() {
         stopPresence()
         root.removeAllViews()
         title(t("title"))
-        val username = EditText(this).apply { hint = t("username") }
+        sectionLabel("ACCÈS SÉCURISÉ")
+        val username = EditText(this).apply { hint = t("username"); styleInput(this) }
         val password = EditText(this).apply {
             hint = t("password")
             inputType = 129
+            styleInput(this)
         }
         root.addView(username)
         root.addView(password)
@@ -169,7 +209,7 @@ class ChatActivity : Activity() {
         root.addView(onlineCountView)
         startPresence()
         button(t("new")) {
-            val input = EditText(this).apply { hint = t("username_exact") }
+            val input = EditText(this).apply { hint = t("username_exact"); styleInput(this) }
             AlertDialog.Builder(this).setTitle(t("new_title")).setView(input)
                 .setNegativeButton(t("cancel"), null)
                 .setPositiveButton(t("open")) { _, _ ->
@@ -228,7 +268,8 @@ class ChatActivity : Activity() {
             }
             scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         }
-        val input = EditText(this).apply { hint = t("write") }
+        sectionLabel("VOTRE MESSAGE")
+        val input = EditText(this).apply { hint = t("write"); styleInput(this); minLines = 2; gravity = Gravity.TOP }
         root.addView(input)
         button(t("send")) {
             val id = conversationId ?: return@button
