@@ -1717,6 +1717,10 @@ class MainActivity : Activity() {
                     "udp_password",
                     "udp_sni"
                 ).forEach { SecurePreferenceStore.remove(this, it) }
+                getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+                    .edit()
+                    .remove("free_mode")
+                    .apply()
                 Thread {
                     val revoked = ClientAuthManager.logout(applicationContext)
                     runOnUiThread {
