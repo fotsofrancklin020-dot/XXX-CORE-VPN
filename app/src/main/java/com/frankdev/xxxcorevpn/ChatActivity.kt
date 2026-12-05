@@ -160,6 +160,9 @@ class ChatActivity : Activity() {
 
     private fun inbox() {
         showingInbox = true
+        presenceAnimations.values.forEach { it.cancel() }
+        presenceAnimations.clear()
+        conversationDots.clear()
         root.removeAllViews()
         title(t("title"))
         onlineCountView = TextView(this).apply { text = "● Présence en ligne…"; textSize = 14f; setTextColor(Color.rgb(0, 230, 118)); setPadding(4, 4, 4, 12) }
