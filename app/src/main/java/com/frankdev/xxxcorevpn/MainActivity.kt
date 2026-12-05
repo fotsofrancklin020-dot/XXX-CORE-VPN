@@ -2021,32 +2021,32 @@ class MainActivity : Activity() {
         val prefs = getPreferences(MODE_PRIVATE)
         val editor = prefs.edit()
 
-        SecurePreferenceStore.putString(this, "subscription_url", payload.optString("subscription_url", ""))
-
-        SecurePreferenceStore.putString(this, "imported_vmess_outbound", payload.optString("imported_vmess_outbound", ""))
-
-        SecurePreferenceStore.putString(this, "imported_vmess_name", payload.optString("imported_vmess_name", ""))
-
-        editor.putString(
-            "expiry_date",
-            payload.optString("expiry_date", "")
+        val hasUdpConfig = payload.has("udp_server")
+        SecurePreferenceStore.putStrings(
+            this,
+            mapOf(
+                "subscription_url" to payload.optString("subscription_url", ""),
+                "imported_vmess_outbound" to payload.optString("imported_vmess_outbound", ""),
+                "imported_vmess_name" to payload.optString("imported_vmess_name", ""),
+                "udp_server" to if (hasUdpConfig) payload.optString("udp_server", "") else null,
+                "udp_username" to if (hasUdpConfig) payload.optString("udp_username", "") else null,
+                "udp_password" to if (hasUdpConfig) payload.optString("udp_password", "") else null,
+                "udp_sni" to if (hasUdpConfig) payload.optString("udp_sni", "") else null
+            )
         )
 
+        editor.putString("expiry_date", payload.optString("expiry_date", ""))
         editor.putLong("xxxcore_expires_at", expiry)
-
         val protextras = payload.optJSONObject("protextras")
         if (protextras != null) {
             editor.putString("protextras", protextras.toString())
+        } else {
+            editor.remove("protextras")
         }
 
-        if (payload.has("udp_server")) {
-            SecurePreferenceStore.putString(this, "udp_server", payload.optString("udp_server"))
-            SecurePreferenceStore.putString(this, "udp_username", payload.optString("udp_username"))
-            SecurePreferenceStore.putString(this, "udp_password", payload.optString("udp_password"))
-            SecurePreferenceStore.putString(this, "udp_sni", payload.optString("udp_sni"))
+        check(editor.commit()) {
+            "Impossible d'enregistrer les métadonnées de la configuration importée."
         }
-
-        editor.apply()
         refreshServerCard()
 
         AlertDialog.Builder(this)
