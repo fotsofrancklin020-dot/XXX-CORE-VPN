@@ -43,6 +43,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".ChatActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ExportConfigActivity"
             android:exported="false" />
 
