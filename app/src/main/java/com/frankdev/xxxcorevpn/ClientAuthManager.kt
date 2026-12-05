@@ -69,18 +69,8 @@ object ClientAuthManager {
             throw IllegalStateException("Réponse d'authentification invalide.")
         }
 
-        saveToken(context, token)
 
-        val client = response.optJSONObject("client")
-            ?: throw IllegalStateException("Réponse client incomplète.")
-        val subscription = response.optJSONObject("subscription")
-            ?: throw IllegalStateException("Abonnement client absent.")
-        val expiresAt = response.optLong("expires_at", 0L)
-        require(client.optString("username").isNotBlank() &&
-            subscription.optString("plan_name").isNotBlank() &&
-            expiresAt > System.currentTimeMillis() / 1000L) {
-            "Compte ou abonnement client invalide."
-        }
+        saveToken(context, token)
 
         return ClientAuthAccount(
             username = client.getString("username"),
