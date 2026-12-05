@@ -18,6 +18,8 @@ import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.Signature
 import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.RSAPublicKeySpec
+import java.security.interfaces.RSAPrivateCrtKey
 import java.util.Calendar
 import android.util.Base64
 import javax.crypto.Cipher
@@ -31,6 +33,7 @@ class MainActivity : Activity() {
     private val requestSelectFile = 4102
     private val requestSaveFile = 4103
     private val keyAlias = "xxxcore_admin_vault_key"
+    private val trustedPublicKeyBase64 = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArMM/6/8uSgMSuzywaiMpTsEUfk4nnWath5VshrKr1yMdraTllsSW/ZmdpEhdXZgDU4GGaRtl4QAUFQ+EFBKPfsH6g+xhUDusfnP3dAj2d7hDWi3/6oDhLayeEihkUAnlFkDuwOrzxWHMI9KCSVSDOR6DQKKVakb+hgsmFHrino+g0TAunYV5meDuKS+U+WcTU8fN93aDkh21nZ4lqCnsy6goebszNh+wu/1zd0YOoz1grFI3a42xpWkitEMWheBcD2Kh1NCUVlI9gWJOrch3CTCopUEhY5kG/LYTQQQXLD0cDE9Z/jgoe2TowfgH+aF6FXZ+vmhAIndC1cN4VdeBBQIDAQAB"
     private var selectedContent: String? = null
     private var signedContent: String? = null
     private val vaultFile by lazy {
@@ -130,6 +133,7 @@ class MainActivity : Activity() {
                         "La clé doit être au format PEM PKCS#8."
                     }
 
+                    validateTrustedPrivateKey(pem)
                     storeEncrypted(pem.toByteArray(Charsets.UTF_8))
                     status.text = "Clé privée importée et protégée localement."
                     showMessage("Clé importée avec succès.")
@@ -237,6 +241,30 @@ class MainActivity : Activity() {
         )
 
         return envelope.toString(2)
+    }
+
+    private fun validateTrustedPrivateKey(pem: String) {
+        val encoded = pem
+            .replace("-----BEGIN PRIVATE KEY-----", "")
+            .replace("-----END PRIVATE KEY-----", "")
+            .replace("\\s".toRegex(), "")
+        val privateBytes = Base64.decode(encoded, Base64.DEFAULT)
+        val privateKey = KeyFactory.getInstance("RSA").generatePrivate(
+            PKCS8EncodedKeySpec(privateBytes)
+        ) as? RSAPrivateCrtKey
+            ?: error("La clé privée RSA doit être au format PKCS#8 avec paramètres CRT.")
+
+        require(privateKey.modulus.bitLength() >= 2048) {
+            "La clé RSA doit contenir au moins 2048 bits."
+        }
+
+        val derivedPublicKey = KeyFactory.getInstance("RSA").generatePublic(
+            RSAPublicKeySpec(privateKey.modulus, privateKey.publicExponent)
+        )
+        val trustedBytes = Base64.decode(trustedPublicKeyBase64, Base64.DEFAULT)
+        require(derivedPublicKey.encoded.contentEquals(trustedBytes)) {
+            "Cette clé privée ne correspond pas à la clé publique de XXX-CORE VPN."
+        }
     }
 
     private fun loadPrivateKey(): java.security.PrivateKey {
