@@ -162,9 +162,11 @@ class AndroidPlatform(
             val capabilities =
                 connectivity.getNetworkCapabilities(network)
 
+            // Treat a temporarily unavailable capability snapshot as metered.
+            // This avoids incorrectly classifying an unknown network as unmetered.
             val metered = capabilities?.hasCapability(
                 NetworkCapabilities.NET_CAPABILITY_NOT_METERED
-            ) == false
+            ) != true
 
             listener.updateDefaultInterface(
                 name,
