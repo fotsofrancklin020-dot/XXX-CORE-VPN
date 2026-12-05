@@ -69,10 +69,11 @@ object SecurePreferenceStore {
     }
 
     fun remove(context: Context, key: String) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val removed = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(key)
-            .apply()
+            .commit()
+        check(removed) { "Impossible de supprimer la préférence sécurisée." }
     }
 
     /**
