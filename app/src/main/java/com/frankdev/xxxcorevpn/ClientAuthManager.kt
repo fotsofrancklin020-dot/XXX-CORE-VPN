@@ -4,6 +4,11 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -34,6 +39,9 @@ object ClientAuthManager {
     private const val PREFS_NAME = "xxx_core_auth_secure"
     private const val TOKEN_CIPHER = "token_ciphertext"
     private const val TOKEN_IV = "token_iv"
+    private const val PENDING_TOKEN_CIPHER = "pending_logout_ciphertext"
+    private const val PENDING_TOKEN_IV = "pending_logout_iv"
+    private const val PENDING_LOGOUT_WORK = "xxx_core_pending_logout"
     private const val KEY_ALIAS = "xxx_core_client_auth_aes"
 
     private const val CONNECT_TIMEOUT = 15000
@@ -44,6 +52,10 @@ object ClientAuthManager {
         username: String,
         password: String
     ): ClientAuthAccount {
+        if (!retryPendingLogout(context)) {
+            throw ClientAuthException(409, "Une ancienne session attend sa révocation. Réessaie dès que la connexion Internet est stable.")
+        }
+
         val cleanUsername = username.trim().lowercase()
 
         require(cleanUsername.matches(Regex("[a-z0-9_.-]{3,32}"))) {
@@ -141,28 +153,71 @@ object ClientAuthManager {
     }
 
     /**
-     * Always clears local credentials. A failed remote revocation is reported
-     * to the caller, but never prevents a local logout.
+     * Clears the active local credential immediately, while keeping a separately
+     * encrypted copy only until the server confirms revocation.
      */
+    @Synchronized
     fun logout(context: Context): Boolean {
         val token = loadToken(context)
         if (token == null) {
             clearToken(context)
-            return true
+            return !hasPendingLogout(context) || retryPendingLogout(context)
         }
 
+        savePendingLogout(context, token)
+        clearToken(context)
+
+        val revoked = revokePendingLogout(context)
+        if (!revoked) schedulePendingLogoutRetry(context)
+        return revoked
+    }
+
+    /** Retries a queued server revocation. False means it must remain queued. */
+    @Synchronized
+    fun retryPendingLogout(context: Context): Boolean {
+        if (!hasPendingLogout(context)) return true
+        val revoked = revokePendingLogout(context)
+        if (!revoked) schedulePendingLogoutRetry(context)
+        return revoked
+    }
+
+    private fun revokePendingLogout(context: Context): Boolean {
+        val token = loadPendingLogout(context) ?: return true
         return try {
             val response = request("/client/logout", JSONObject(), token)
-            response.optString("status") == "logged_out" ||
-                response.optString("error").contains("already", true)
+            val done = response.optString("status") == "logged_out"
+            if (done) clearPendingLogout(context)
+            done
         } catch (error: ClientAuthException) {
-            error.httpCode == 401 || error.httpCode == 403
+            if (error.httpCode == 401 || error.httpCode == 403) {
+                // An invalid/expired token cannot keep an active server session.
+                clearPendingLogout(context)
+                true
+            } else {
+                false
+            }
         } catch (_: Exception) {
             false
-        } finally {
-            clearToken(context)
         }
     }
+
+    private fun schedulePendingLogoutRetry(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val work = OneTimeWorkRequestBuilder<PendingLogoutWorker>()
+            .setConstraints(constraints)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            PENDING_LOGOUT_WORK,
+            ExistingWorkPolicy.KEEP,
+            work
+        )
+    }
+
+    internal fun hasPendingLogout(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .contains(PENDING_TOKEN_CIPHER)
 
     private fun request(
         path: String,
@@ -275,10 +330,49 @@ object ClientAuthManager {
         }
     }
 
+    private fun savePendingLogout(context: Context, token: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(PENDING_TOKEN_CIPHER, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .putString(PENDING_TOKEN_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .commit()
+    }
+
+    private fun loadPendingLogout(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val encryptedText = prefs.getString(PENDING_TOKEN_CIPHER, null) ?: return null
+        val ivText = prefs.getString(PENDING_TOKEN_IV, null) ?: return null
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                getOrCreateSecretKey(),
+                GCMParameterSpec(128, Base64.decode(ivText, Base64.NO_WRAP))
+            )
+            String(cipher.doFinal(Base64.decode(encryptedText, Base64.NO_WRAP)), Charsets.UTF_8)
+                .takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+        } catch (_: Exception) {
+            clearPendingLogout(context)
+            null
+        }
+    }
+
+    private fun clearPendingLogout(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(PENDING_TOKEN_CIPHER)
+            .remove(PENDING_TOKEN_IV)
+            .apply()
+    }
+
     private fun clearToken(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .clear()
+            .remove(TOKEN_CIPHER)
+            .remove(TOKEN_IV)
             .apply()
     }
 
