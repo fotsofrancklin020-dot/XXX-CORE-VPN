@@ -2274,7 +2274,7 @@ if (
              CASE WHEN EXISTS (
                SELECT 1 FROM client_subscriptions s
                WHERE s.client_id = c.id AND s.status = 'active' AND s.starts_at <= ? AND s.expires_at > ?
-             ) THEN 'PAID' ELSE 'UNPAID' END AS access_mode
+             ) THEN 'PAID' ELSE 'FREE' END AS access_mode
            FROM clients c ORDER BY c.created_at DESC`
         ).bind(now, now).all();
 
