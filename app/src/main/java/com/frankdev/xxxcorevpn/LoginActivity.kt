@@ -560,8 +560,16 @@ class LoginActivity : Activity() {
 
         executor.execute {
             try {
-                // Recover a logout interrupted by process death before checking accounts.
-                ClientAuthManager.retryPendingLogout(applicationContext)
+                // Never continue account selection while a previous client session
+                // is still awaiting server-side revocation.
+                if (!ClientAuthManager.retryPendingLogout(applicationContext)) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            statusText.text = "Déconnexion précédente en attente de révocation. Vérifie ta connexion Internet puis réessaie."
+                        }
+                    }
+                    return@execute
+                }
 
                 // A damaged admin credential must not block client or free access.
                 val adminValid = try {
