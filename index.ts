@@ -593,6 +593,7 @@ if (
 
         return json({
           status: "authenticated",
+          role: "client",
           token,
           token_type: "Bearer",
           expires_at: expiresAt,
