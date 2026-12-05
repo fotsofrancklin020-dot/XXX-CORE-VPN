@@ -44,6 +44,32 @@ object SecurePreferenceStore {
             }
     }
 
+    /**
+     * Encrypts every value before writing, then commits the whole preference
+     * set in one SharedPreferences transaction.
+     */
+    fun putStrings(context: Context, values: Map<String, String?>) {
+        val encryptedValues = values.mapValues { (_, value) ->
+            value?.let {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+                val encrypted = cipher.doFinal(it.toByteArray(Charsets.UTF_8))
+                ByteArray(cipher.iv.size + encrypted.size).also { payload ->
+                    System.arraycopy(cipher.iv, 0, payload, 0, cipher.iv.size)
+                    System.arraycopy(encrypted, 0, payload, cipher.iv.size, encrypted.size)
+                }.let { payload -> Base64.encodeToString(payload, Base64.NO_WRAP) }
+            }
+        }
+
+        val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        encryptedValues.forEach { (key, value) ->
+            if (value == null) editor.remove(key) else editor.putString(key, value)
+        }
+        check(editor.commit()) {
+            "Impossible d'enregistrer la configuration sécurisée complète."
+        }
+    }
+
     fun getString(context: Context, key: String, defaultValue: String? = null): String? {
         val encoded = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(key, null) ?: return defaultValue
