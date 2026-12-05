@@ -183,40 +183,48 @@ object NotificationCenter {
 
     private fun loadChatPresence(context: Context, dialog: AlertDialog, dot: TextView, label: TextView) {
         val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val handler = Handler(Looper.getMainLooper())
         var pulse: ValueAnimator? = null
-        dialog.setOnDismissListener { pulse?.cancel(); executor.shutdownNow() }
-        executor.execute {
-            try {
-                val presence = if (ChatAuthManager.hasSession(context)) ChatAuthManager.presence(context) else null
-                Handler(Looper.getMainLooper()).post {
-                    if (!dialog.isShowing) return@post
-                    if (presence == null) {
-                        dot.alpha = 0f
-                        label.text = "XXX-CORE Chat : connecte-toi pour voir les présences."
-                    } else {
-                        label.text = "XXX-CORE Chat · ${presence.onlineCount} en ligne"
-                        if (presence.onlineCount > 0) {
-                            pulse = ValueAnimator.ofFloat(0.25f, 1f).apply {
-                                duration = 1300L
-                                repeatCount = ValueAnimator.INFINITE
-                                repeatMode = ValueAnimator.REVERSE
-                                interpolator = LinearInterpolator()
-                                addUpdateListener { dot.alpha = it.animatedValue as Float }
-                                start()
+        val refresh = object : Runnable {
+            override fun run() {
+                if (!dialog.isShowing) return
+                executor.execute {
+                    try {
+                        val presence = if (ChatAuthManager.hasSession(context)) ChatAuthManager.presence(context) else null
+                        handler.post {
+                            if (!dialog.isShowing) return@post
+                            pulse?.cancel()
+                            if (presence == null) {
+                                dot.alpha = 0f
+                                label.text = "XXX-CORE Chat : connecte-toi pour voir les présences."
+                            } else {
+                                label.text = "XXX-CORE Chat · ${presence.onlineCount} en ligne"
+                                if (presence.onlineCount > 0) {
+                                    pulse = ValueAnimator.ofFloat(0.25f, 1f).apply {
+                                        duration = 1300L
+                                        repeatCount = ValueAnimator.INFINITE
+                                        repeatMode = ValueAnimator.REVERSE
+                                        interpolator = LinearInterpolator()
+                                        addUpdateListener { dot.alpha = it.animatedValue as Float }
+                                        start()
+                                    }
+                                } else {
+                                    dot.alpha = 0f
+                                }
                             }
-                        } else {
-                            dot.alpha = 0f
+                        }
+                    } catch (_: Exception) {
+                        handler.post {
+                            if (dialog.isShowing) { pulse?.cancel(); dot.alpha = 0f; label.text = "XXX-CORE Chat : présence indisponible." }
                         }
                     }
                 }
-            } catch (_: Exception) {
-                Handler(Looper.getMainLooper()).post {
-                    if (dialog.isShowing) { dot.alpha = 0f; label.text = "XXX-CORE Chat : présence indisponible." }
-                }
+                handler.postDelayed(this, 30_000L)
             }
         }
+        dialog.setOnDismissListener { handler.removeCallbacks(refresh); pulse?.cancel(); executor.shutdownNow() }
+        refresh.run()
     }
-
     private object ToastMessage {
         fun show(context: Context, message: String) {
             android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
