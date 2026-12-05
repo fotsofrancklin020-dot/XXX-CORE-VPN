@@ -563,17 +563,25 @@ class LoginActivity : Activity() {
                 // Recover a logout interrupted by process death before checking accounts.
                 ClientAuthManager.retryPendingLogout(applicationContext)
 
-                if (AdminAuthManager.hasStoredToken(this)) {
-                    val adminValid = AdminAuthManager.verifySession(
-                        applicationContext
-                    )
-
-                    if (adminValid) {
-                        runOnUiThread {
-                            openAdminActivity()
-                        }
-                        return@execute
+                // A damaged admin credential must not block client or free access.
+                val adminValid = try {
+                    if (AdminAuthManager.hasStoredToken(applicationContext)) {
+                        AdminAuthManager.verifySession(applicationContext)
+                    } else {
+                        false
                     }
+                } catch (adminError: Exception) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            statusText.text = "Session administrateur indisponible. Les autres accès restent disponibles."
+                        }
+                    }
+                    false
+                }
+
+                if (adminValid) {
+                    runOnUiThread { openAdminActivity() }
+                    return@execute
                 }
 
                 if (ClientAuthManager.hasStoredToken(this)) {
