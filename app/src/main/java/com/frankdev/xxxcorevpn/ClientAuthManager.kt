@@ -72,14 +72,22 @@ object ClientAuthManager {
         saveToken(context, token)
 
         val client = response.optJSONObject("client")
+            ?: throw IllegalStateException("Réponse client incomplète.")
         val subscription = response.optJSONObject("subscription")
+            ?: throw IllegalStateException("Abonnement client absent.")
+        val expiresAt = response.optLong("expires_at", 0L)
+        require(client.optString("username").isNotBlank() &&
+            subscription.optString("plan_name").isNotBlank() &&
+            expiresAt > System.currentTimeMillis() / 1000L) {
+            "Compte ou abonnement client invalide."
+        }
 
         return ClientAuthAccount(
-            username = client?.optString("username").orEmpty(),
-            planName = subscription?.optString("plan_name").orEmpty(),
-            subscriptionExpiresAt = subscription?.optLong("expires_at") ?: 0L,
-            quotaBytes = subscription?.optLong("quota_bytes") ?: 0L,
-            sessionExpiresAt = response.optLong("expires_at")
+            username = client.getString("username"),
+            planName = subscription.getString("plan_name"),
+            subscriptionExpiresAt = subscription.optLong("expires_at"),
+            quotaBytes = subscription.optLong("quota_bytes"),
+            sessionExpiresAt = expiresAt
         )
     }
 
@@ -95,16 +103,31 @@ object ClientAuthManager {
             throw error
         }
 
+        require(response.optString("status") == "authenticated" &&
+            response.optString("role") == "client") {
+            "Session client non authentifiée."
+        }
         val client = response.optJSONObject("client")
+            ?: throw IllegalStateException("Réponse client incomplète.")
         val subscription = response.optJSONObject("subscription")
+            ?: throw IllegalStateException("Abonnement client absent.")
         val session = response.optJSONObject("session")
+            ?: throw IllegalStateException("Session serveur absente.")
+        val expiresAt = session.optLong("expires_at", 0L)
+        val subscriptionExpiresAt = subscription.optLong("expires_at", 0L)
+        val now = System.currentTimeMillis() / 1000L
+        require(client.optString("username").isNotBlank() &&
+            subscription.optString("plan_name").isNotBlank() &&
+            expiresAt > now && subscriptionExpiresAt > now) {
+            "Compte, session ou abonnement invalide."
+        }
 
         return ClientAuthAccount(
-            username = client?.optString("username").orEmpty(),
-            planName = subscription?.optString("plan_name").orEmpty(),
-            subscriptionExpiresAt = subscription?.optLong("expires_at") ?: 0L,
-            quotaBytes = subscription?.optLong("quota_bytes") ?: 0L,
-            sessionExpiresAt = session?.optLong("expires_at") ?: 0L
+            username = client.getString("username"),
+            planName = subscription.getString("plan_name"),
+            subscriptionExpiresAt = subscriptionExpiresAt,
+            quotaBytes = subscription.optLong("quota_bytes"),
+            sessionExpiresAt = expiresAt
         )
     }
 
@@ -112,23 +135,27 @@ object ClientAuthManager {
         return loadToken(context) != null
     }
 
-    fun logout(context: Context) {
+    /**
+     * Always clears local credentials. A failed remote revocation is reported
+     * to the caller, but never prevents a local logout.
+     */
+    fun logout(context: Context): Boolean {
         val token = loadToken(context)
-
         if (token == null) {
             clearToken(context)
-            return
+            return true
         }
 
-        try {
-            request("/client/logout", JSONObject(), token)
-            clearToken(context)
+        return try {
+            val response = request("/client/logout", JSONObject(), token)
+            response.optString("status") == "logged_out" ||
+                response.optString("error").contains("already", true)
         } catch (error: ClientAuthException) {
-            if (error.httpCode == 401 || error.httpCode == 403) {
-                clearToken(context)
-            } else {
-                throw error
-            }
+            error.httpCode == 401 || error.httpCode == 403
+        } catch (_: Exception) {
+            false
+        } finally {
+            clearToken(context)
         }
     }
 
