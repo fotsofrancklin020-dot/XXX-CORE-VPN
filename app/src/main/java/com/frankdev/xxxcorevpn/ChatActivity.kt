@@ -22,6 +22,7 @@ class ChatActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var scroll: ScrollView
     private var conversationId: String? = null
+    private var showingInbox = false
 
     private val presenceHandler = Handler(Looper.getMainLooper())
     private var presencePolling = false
@@ -119,6 +120,8 @@ class ChatActivity : Activity() {
     }
 
     private fun auth() {
+        showingInbox = false
+        stopPresence()
         root.removeAllViews()
         title(t("title"))
         val username = EditText(this).apply { hint = t("username") }
@@ -141,6 +144,7 @@ class ChatActivity : Activity() {
     }
 
     private fun inbox() {
+        showingInbox = true
         root.removeAllViews()
         title(t("title"))
         onlineCountView = TextView(this).apply { text = "● Présence en ligne…"; textSize = 14f; setTextColor(Color.rgb(0, 230, 118)); setPadding(4, 4, 4, 12) }
@@ -185,6 +189,7 @@ class ChatActivity : Activity() {
     }
 
     private fun messages() {
+        showingInbox = false
         stopPresence()
         root.removeAllViews()
         title(t("conversation"))
@@ -223,6 +228,16 @@ class ChatActivity : Activity() {
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (showingInbox) startPresence()
+    }
+
+    override fun onStop() {
+        stopPresence()
+        super.onStop()
     }
 
     override fun onDestroy() {
