@@ -758,6 +758,11 @@ class FrankVpnService : VpnService() {
 
     override fun onDestroy() {
         Log.i(TAG, "Service VPN détruit")
+        // Invalidate any authentication callback still waiting on the network.
+        // A late response must never restart the tunnel after this service dies.
+        authGeneration++
+        authCheckInProgress = false
+        ClientPresenceHeartbeat.stop()
         stopTunnel()
         authExecutor.shutdownNow()
         trafficThread.quitSafely()
