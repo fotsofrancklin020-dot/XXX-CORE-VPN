@@ -2153,6 +2153,18 @@ class MainActivity : Activity() {
     private fun showVpnAuthorizationGranted() {
 
         val prefs = getPreferences(MODE_PRIVATE)
+        val signedConfigExpiry = prefs.getLong("xxxcore_expires_at", 0L)
+        if (signedConfigExpiry > 0L &&
+            System.currentTimeMillis() / 1000L >= signedConfigExpiry
+        ) {
+            status.text = "Configuration XXXCORE expirée"
+            Toast.makeText(
+                this,
+                "Cette configuration signée a expiré. Importe un fichier valide.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
 
         val outboundJson = SecurePreferenceStore.getString(
             this,
