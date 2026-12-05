@@ -1848,6 +1848,7 @@ class MainActivity : Activity() {
 
                                 SecurePreferenceStore.putString(this, "imported_vmess_outbound", outbound.toString(2))
                                 SecurePreferenceStore.putString(this, "imported_vmess_name", configName)
+                                clearSignedXxxCoreMetadataAfterManualImport()
 
                                 refreshServerCard()
                                 dialog.dismiss()
@@ -1865,6 +1866,7 @@ class MainActivity : Activity() {
 
                                 SecurePreferenceStore.putString(this, "imported_vmess_outbound", outbound.toString(2))
                                 SecurePreferenceStore.putString(this, "imported_vmess_name", configName)
+                                clearSignedXxxCoreMetadataAfterManualImport()
 
                                 refreshServerCard()
                                 dialog.dismiss()
@@ -1962,6 +1964,22 @@ class MainActivity : Activity() {
             showImportError(
                 e.message ?: "Fichier XXXCORE invalide."
             )
+        }
+    }
+
+    /**
+     * A manually imported VMess/VLESS link is not governed by the expiry
+     * or Protextras metadata of a previously imported signed XXXCORE file.
+     * Clear that metadata only after the new outbound has been saved.
+     */
+    private fun clearSignedXxxCoreMetadataAfterManualImport() {
+        val cleared = getPreferences(MODE_PRIVATE).edit()
+            .remove("xxxcore_expires_at")
+            .remove("expiry_date")
+            .remove("protextras")
+            .commit()
+        check(cleared) {
+            "Impossible de réinitialiser les métadonnées de l'ancien fichier XXXCORE."
         }
     }
 
