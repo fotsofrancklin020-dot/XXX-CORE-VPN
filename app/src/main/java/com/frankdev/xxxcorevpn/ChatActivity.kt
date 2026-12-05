@@ -230,20 +230,29 @@ class ChatActivity : Activity() {
             conversations.forEach { item ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    background = surface()
                 }
                 val dot = addOnlineIndicator(row)
                 conversationDots[item.title.trim().lowercase(java.util.Locale.ROOT)] = dot
-                val entry = Button(this).apply {
-                    text = item.title + if (item.lastMessage.isBlank()) "" else "\n" + item.lastMessage
+                val entry = TextView(this).apply {
+                    text = item.title + "\n" + (item.lastMessage.ifBlank { "Démarrer la conversation" })
+                    textSize = 13f
+                    maxLines = 2
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(10), dp(7), dp(8), dp(7))
                     setOnClickListener {
                         stopPresence()
                         conversationId = item.id
                         messages()
                     }
+                    isClickable = true
+                    isFocusable = true
                 }
-                row.addView(entry, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                root.addView(row)
+                row.addView(entry, LinearLayout.LayoutParams(0, dp(58), 1f))
+                root.addView(row, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(76)).apply { bottomMargin = dp(8) })
             }
             updatePresenceDots(online)
         }
@@ -260,11 +269,41 @@ class ChatActivity : Activity() {
         task({ ChatAuthManager.messages(this, conversationId ?: "") }) { items ->
             messageList.removeAllViews()
             items.forEach { item ->
-                messageList.addView(TextView(this).apply {
-                    text = (if (item.admin) "FRANKDEV" else item.sender) + "\n" + item.body
-                    setTextColor(Color.WHITE)
-                    setPadding(8, 10, 8, 10)
+                val bubble = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), dp(9), dp(12), dp(9))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(if (item.sender == "FRANKDEV" || item.admin) Color.rgb(45, 37, 83) else Color.rgb(28, 48, 69))
+                        setStroke(dp(1), Color.rgb(68, 61, 110))
+                    }
+                }
+                bubble.addView(TextView(this).apply {
+                    text = if (item.admin) "FRANKDEV" else item.sender
+                    textSize = 10f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(Color.rgb(0, 210, 255))
                 })
+                bubble.addView(TextView(this).apply {
+                    text = item.body
+                    textSize = 14f
+                    setTextColor(Color.WHITE)
+                    setPadding(0, dp(4), 0, dp(4))
+                })
+                bubble.addView(TextView(this).apply {
+                    text = if (item.createdAt > 0) java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(item.createdAt * 1000L)) else ""
+                    textSize = 10f
+                    gravity = Gravity.END
+                    setTextColor(Color.rgb(170, 165, 190))
+                })
+                val wrap = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = if (item.admin) Gravity.START else Gravity.END
+                    setPadding(0, dp(3), 0, dp(3))
+                    addView(bubble, LinearLayout.LayoutParams(
+                        (resources.displayMetrics.widthPixels * 0.76f).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
+                }
+                messageList.addView(wrap)
             }
             scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         }
