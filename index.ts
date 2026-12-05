@@ -140,6 +140,69 @@ async function verifyPassword(
   }
 }
 
+/**
+ * Shared D1-backed IP rate limiter. Only a one-way hash of the scope and
+ * client IP is stored; no raw IP address is persisted in the attempts table.
+ */
+async function checkIpRateLimit(
+  env: Env,
+  request: Request,
+  scope: string,
+  maxAttempts: number,
+  windowSeconds: number
+): Promise<{ allowed: boolean; retryAfter: number }> {
+  const now = Math.floor(Date.now() / 1000);
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const attemptKey = await sha256(`xxxcore-rate:${scope}:${ip}`);
+
+  await env.DB.prepare(
+    `INSERT INTO client_login_attempts (
+       attempt_key, attempts, window_started_at, blocked_until, updated_at
+     )
+     VALUES (?, 1, ?, 0, ?)
+     ON CONFLICT(attempt_key) DO UPDATE SET
+       attempts = CASE
+         WHEN client_login_attempts.blocked_until > ? THEN client_login_attempts.attempts
+         WHEN client_login_attempts.window_started_at <= ? THEN 1
+         ELSE client_login_attempts.attempts + 1
+       END,
+       window_started_at = CASE
+         WHEN client_login_attempts.blocked_until > ? THEN client_login_attempts.window_started_at
+         WHEN client_login_attempts.window_started_at <= ? THEN ?
+         ELSE client_login_attempts.window_started_at
+       END,
+       blocked_until = CASE
+         WHEN client_login_attempts.blocked_until > ? THEN client_login_attempts.blocked_until
+         WHEN (
+           CASE
+             WHEN client_login_attempts.window_started_at <= ? THEN 1
+             ELSE client_login_attempts.attempts + 1
+           END
+         ) >= ? THEN ? + ?
+         ELSE 0
+       END,
+       updated_at = ?
+    `
+  ).bind(
+    attemptKey, now, now,
+    now, now - windowSeconds,
+    now, now - windowSeconds, now,
+    now, now - windowSeconds, maxAttempts, now, windowSeconds,
+    now
+  ).run();
+
+  const row = await env.DB.prepare(
+    `SELECT blocked_until FROM client_login_attempts
+     WHERE attempt_key = ? LIMIT 1`
+  ).bind(attemptKey).first<{ blocked_until: number }>();
+
+  const blockedUntil = row?.blocked_until ?? 0;
+  return {
+    allowed: blockedUntil <= now,
+    retryAfter: blockedUntil > now ? blockedUntil - now : 0,
+  };
+}
+
 async function logAdminAction(
   env: Env,
   action: string,
@@ -254,6 +317,19 @@ if (
   request.method === "POST" &&
   url.pathname === "/client/register"
 ) {
+  try {
+    const limit = await checkIpRateLimit(env, request, "client-register", 5, 3600);
+    if (!limit.allowed) {
+      return json({
+        error: "Trop de demandes d'inscription depuis cette connexion.",
+        retry_after: limit.retryAfter,
+      }, 429,);
+    }
+  } catch (error) {
+    console.error("CLIENT_REGISTRATION_RATE_LIMIT_ERROR:", error);
+    return json({ error: "Service d'inscription temporairement indisponible." }, 503);
+  }
+
   let body: {
     username?: unknown;
     password?: unknown;
@@ -1414,6 +1490,19 @@ if (
       request.method === "POST" &&
       url.pathname === "/admin/login"
     ) {
+      try {
+        const limit = await checkIpRateLimit(env, request, "admin-login", 5, 900);
+        if (!limit.allowed) {
+          return json({
+            error: "Trop de tentatives de connexion administrateur.",
+            retry_after: limit.retryAfter,
+          }, 429);
+        }
+      } catch (error) {
+        console.error("ADMIN_LOGIN_RATE_LIMIT_ERROR:", error);
+        return json({ error: "Service d'authentification temporairement indisponible." }, 503);
+      }
+
       if (!env.XXXCORE_ADMIN_SECRET) {
         return json({ error: "Admin secret not configured" }, 503);
       }
