@@ -23,6 +23,7 @@ import android.animation.ObjectAnimator
 import java.util.concurrent.Executors
 
 class LoginActivity : Activity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(newBase)) }
 
     private val executor = Executors.newSingleThreadExecutor()
     private val bootHandler = Handler(Looper.getMainLooper())
