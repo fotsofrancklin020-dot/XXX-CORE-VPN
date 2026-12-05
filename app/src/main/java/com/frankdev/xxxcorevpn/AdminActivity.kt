@@ -752,16 +752,21 @@ class AdminActivity : Activity() {
         statusText.text = "Déconnexion en cours..."
 
         executor.execute {
-            try {
-                AdminAuthManager.logout(this)
+            val revoked = try {
+                AdminAuthManager.logout(applicationContext)
+            } catch (_: Exception) {
+                false
+            }
 
-                runOnUiThread {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+
+                if (revoked) {
                     returnToLogin("Session administrateur fermée.")
-                }
-            } catch (error: Exception) {
-                runOnUiThread {
+                } else {
+                    // The encrypted token is retained for a later retry.
                     statusText.text =
-                        error.message ?: "Déconnexion impossible."
+                        "Révocation serveur non confirmée. Réessaie lorsque la connexion sera rétablie."
                 }
             }
         }
