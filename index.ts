@@ -403,6 +403,27 @@ export default {
       }
     }
 
+    if (request.method === "GET" && url.pathname === "/chat/presence") {
+      try {
+        const user = await authenticateChatUser(request, env);
+        if (!user) return json({ error: "Session Chat absente ou expirée." }, 401);
+        const now = Math.floor(Date.now() / 1000);
+        const online = await env.DB.prepare(
+          "SELECT id, username FROM chat_users WHERE status = 'active' AND last_seen_at >= ? ORDER BY username LIMIT 200"
+        ).bind(now - 90).all<{ id: string; username: string }>();
+        return json({
+          status: "ok",
+          current_user_id: user.id,
+          online_users: online.results || [],
+          online_count: online.results?.length || 0,
+          checked_at: now
+        });
+      } catch (error) {
+        console.error("CHAT_PRESENCE_ERROR:", error);
+        return json({ error: "Présence Chat temporairement indisponible." }, 503);
+      }
+    }
+
     if (request.method === "POST" && url.pathname === "/chat/logout") {
       const authorization = request.headers.get("Authorization");
       if (!authorization?.startsWith("Bearer ")) return json({ error: "Session requise." }, 401);
