@@ -173,7 +173,12 @@ object ClientAuthManager {
 
         // Do not erase the active token unless its encrypted revocation copy
         // has been synchronously persisted and verified.
-        if (!savePendingLogout(context, token)) return false
+        val pendingSaved = try {
+            savePendingLogout(context, token)
+        } catch (_: Exception) {
+            false
+        }
+        if (!pendingSaved) return false
         clearToken(context)
 
         val revoked = revokePendingLogout(context)
@@ -213,17 +218,22 @@ object ClientAuthManager {
     }
 
     private fun schedulePendingLogoutRetry(context: Context) {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val work = OneTimeWorkRequestBuilder<PendingLogoutWorker>()
-            .setConstraints(constraints)
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            PENDING_LOGOUT_WORK,
-            ExistingWorkPolicy.KEEP,
-            work
-        )
+        try {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val work = OneTimeWorkRequestBuilder<PendingLogoutWorker>()
+                .setConstraints(constraints)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                PENDING_LOGOUT_WORK,
+                ExistingWorkPolicy.KEEP,
+                work
+            )
+        } catch (_: Exception) {
+            // The encrypted queue remains on disk and LoginActivity retries it
+            // on the next launch; a WorkManager error must not crash logout.
+        }
     }
 
     internal fun hasPendingLogout(context: Context): Boolean {
