@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -19,6 +20,7 @@ object SecurePreferenceStore {
     private const val PREFS_NAME = "xxx_core_sensitive_secure"
     private const val KEY_ALIAS = "xxx_core_sensitive_aes"
     private const val IV_LENGTH = 12
+    private const val TAG = "SecurePreferenceStore"
 
     fun putString(context: Context, key: String, value: String?) {
         if (value == null) {
@@ -36,7 +38,10 @@ object SecurePreferenceStore {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(key, Base64.encodeToString(payload, Base64.NO_WRAP))
-            .apply()
+            .commit()
+            .also { committed ->
+                check(committed) { "Impossible d'enregistrer la préférence sécurisée." }
+            }
     }
 
     fun getString(context: Context, key: String, defaultValue: String? = null): String? {
@@ -55,8 +60,10 @@ object SecurePreferenceStore {
                 GCMParameterSpec(128, iv)
             )
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
-        } catch (_: Exception) {
-            remove(context, key)
+        } catch (error: Exception) {
+            // Preserve encrypted data when the key is temporarily unavailable or
+            // the payload is damaged. Never silently destroy recoverable material.
+            Log.w(TAG, "Unable to decrypt protected preference: $key", error)
             defaultValue
         }
     }
@@ -83,13 +90,24 @@ object SecurePreferenceStore {
         keys.forEach { key ->
             if (legacyPreferences.contains(key)) {
                 val value = legacyPreferences.getString(key, null)
-                if (value != null) putString(context, key, value)
+                if (value != null) {
+                    putString(context, key, value)
+                    check(getString(context, key, null) == value) {
+                        "Migration sécurisée non vérifiée pour la préférence : $key"
+                    }
+                }
                 editor.remove(key)
                 changed = true
             }
         }
 
-        if (changed) editor.apply()
+        // Remove plaintext only after every encrypted copy has been persisted
+        // synchronously and successfully read back.
+        if (changed) {
+            check(editor.commit()) {
+                "Impossible de terminer la migration des préférences sécurisées."
+            }
+        }
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
