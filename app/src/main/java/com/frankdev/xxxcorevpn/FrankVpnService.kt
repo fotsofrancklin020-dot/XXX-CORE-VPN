@@ -78,6 +78,7 @@ class FrankVpnService : VpnService() {
     private val expiryHandler = Handler(Looper.getMainLooper())
     @Volatile private var signedConfigExpiresAt = 0L
     @Volatile private var activeFreeVpnSession = false
+    @Volatile private var activeNotificationDetails: NotificationCenter.SessionDetails? = null
     private val configExpiryTask = Runnable {
         if (signedConfigExpiresAt > 0L &&
             System.currentTimeMillis() / 1000L >= signedConfigExpiresAt &&
@@ -289,8 +290,6 @@ class FrankVpnService : VpnService() {
                 val activeOutbound = JSONObject(coreConfig)
                     .getJSONArray("outbounds").getJSONObject(0)
                 val protocolType = activeOutbound.optString("type", "unknown")
-                broadcastVpnState(protocolType, true)
-                startTrafficMonitoring(engine)
 
                 if (isFreeAccess) {
                     activeFreeVpnSession = true
@@ -308,6 +307,15 @@ class FrankVpnService : VpnService() {
                     }
                 }
                 showForegroundNotification(if (isFreeAccess) "Moteur VPN démarré · FREE" else "Moteur VPN démarré · PAID")
+                startTrafficMonitoring(engine)
+
+                // Record only after engine.start() and foreground setup succeeded.
+                val notificationDetails = NotificationCenter.createSessionDetails(
+                    activeOutbound.toString(), profileName, isFreeAccess
+                )
+                activeNotificationDetails = notificationDetails
+                NotificationCenter.record(this, true, notificationDetails)
+                broadcastVpnState(protocolType, true)
 
             } catch (e: Throwable) {
 
@@ -599,6 +607,10 @@ class FrankVpnService : VpnService() {
 
         expiryHandler.removeCallbacks(configExpiryTask)
         signedConfigExpiresAt = 0L
+
+        // Keep local connection history independent from the current login preference.
+        activeNotificationDetails?.let { NotificationCenter.record(this, false, it) }
+        activeNotificationDetails = null
 
         // Stop presence without mixing FREE sessions into paid subscription state.
         ClientPresenceHeartbeat.stop()

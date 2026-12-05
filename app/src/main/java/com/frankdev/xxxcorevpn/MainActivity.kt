@@ -1053,6 +1053,8 @@ class MainActivity : Activity() {
                     when (label) {
                         "Import Config" -> showImportOptionsDialog()
 
+                        "Notifications" -> NotificationCenter.show(this@MainActivity)
+
                         "Groupes WhatsApp" -> showWhatsAppGroupsDialog()
 
                         "Export Config" -> {
@@ -1076,6 +1078,7 @@ class MainActivity : Activity() {
             drawerLayout.addView(optionButton)
         }
 
+        addDrawerOption("Notifications", android.R.drawable.ic_dialog_info)
         addDrawerOption("V2ray Settings", android.R.drawable.ic_menu_share)
         addDrawerOption("OpenVPN Settings", android.R.drawable.ic_lock_lock)
         addDrawerOption("Mobile IP Hunter", android.R.drawable.ic_menu_mylocation)
