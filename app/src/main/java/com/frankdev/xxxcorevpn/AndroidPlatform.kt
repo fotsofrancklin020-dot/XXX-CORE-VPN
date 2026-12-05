@@ -1,12 +1,19 @@
 
 package com.frankdev.xxxcorevpn
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Process
+import android.util.Log
+import androidx.core.app.NotificationCompat
 import android.system.OsConstants
 import io.throneproj.mobile.ConnectionOwner
 import io.throneproj.mobile.InterfaceUpdateListener
@@ -305,18 +312,97 @@ class AndroidPlatform(
         return CoreNetworkInterfaceArray(result)
     }
 
-    override fun readWIFIState(): WIFIState? = null
+    override fun readWIFIState(): WIFIState? {
+        // SSID/BSSID access is permission- and platform-restricted. Return no
+        // network identity rather than requesting location access implicitly.
+        return null
+    }
 
     override fun clearDNSCache() {
+        // Android exposes no supported app-wide DNS cache flush API.
+        // Do not use hidden APIs or shell commands that fail on production devices.
     }
 
     override fun sendNotification(notification: Notification) {
+        val manager = vpnService.getSystemService(Context.NOTIFICATION_SERVICE)
+            as NotificationManager
+        val channelId = ENGINE_NOTIFICATION_CHANNEL_ID
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        channelId,
+                        "XXX-CORE VPN — événements",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    )
+                )
+            }
+
+            val title = notification.getTitle().orEmpty()
+                .ifBlank { notification.getTypeName().orEmpty().ifBlank { "XXX-CORE VPN" } }
+            val body = listOf(
+                notification.getSubtitle().orEmpty(),
+                notification.getBody().orEmpty()
+            ).filter { it.isNotBlank() }.joinToString("\n")
+                .ifBlank { "Un événement du moteur VPN est survenu." }
+
+            val builder = NotificationCompat.Builder(vpnService, channelId)
+                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setContentTitle(title.take(120))
+                .setContentText(body.take(240))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body.take(2000)))
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+
+            val openUrl = notification.getOpenURL().orEmpty()
+            val uri = runCatching { Uri.parse(openUrl) }.getOrNull()
+            if (uri != null && (uri.scheme == "https" || uri.scheme == "http") && !uri.host.isNullOrBlank()) {
+                val openIntent = Intent(Intent.ACTION_VIEW, uri)
+                val pendingIntent = PendingIntent.getActivity(
+                    vpnService,
+                    engineNotificationId(notification.getIdentifier(), notification.getTypeID()),
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.setContentIntent(pendingIntent)
+            }
+
+            manager.notify(
+                engineNotificationId(notification.getIdentifier(), notification.getTypeID()),
+                builder.build()
+            )
+        } catch (error: SecurityException) {
+            // Android 13+ may block notifications until the user grants consent.
+            Log.w(TAG, "Permission de notification absente ; événement ignoré", error)
+        } catch (error: Exception) {
+            Log.e(TAG, "Impossible d'afficher la notification du moteur VPN", error)
+        }
     }
 
     override fun cancelNotification(
         identifier: String,
         typeID: Int
     ) {
+        try {
+            val manager = vpnService.getSystemService(Context.NOTIFICATION_SERVICE)
+                as NotificationManager
+            manager.cancel(engineNotificationId(identifier, typeID))
+        } catch (error: Exception) {
+            Log.w(TAG, "Impossible d'annuler la notification du moteur VPN", error)
+        }
+    }
+
+    private fun engineNotificationId(identifier: String, typeID: Int): Int {
+        // Keep engine notifications separate from the VPN foreground ID (1001).
+        val hash = "$identifier:$typeID".hashCode() and 0x3fffffff
+        return ENGINE_NOTIFICATION_ID_BASE + hash
+    }
+
+    private companion object {
+        const val TAG = "XXXCORE-Platform"
+        const val ENGINE_NOTIFICATION_CHANNEL_ID = "xxxcore_engine_events"
+        const val ENGINE_NOTIFICATION_ID_BASE = 2000
     }
 }
 
