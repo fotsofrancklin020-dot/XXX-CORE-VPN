@@ -142,9 +142,10 @@ object ClientAuthManager {
                 quotaBytes = subscription.optLong("quota_bytes"),
                 sessionExpiresAt = expiresAt
             )
-        } catch (error: Exception) {
-            clearToken(context)
-            throw ClientAuthException(403, "Réponse de session invalide ou accès refusé.")
+        } catch (_: Exception) {
+            // A malformed 2xx response is a server/protocol failure, not proof
+            // that the credential was revoked. Preserve it for a safe retry.
+            throw ClientAuthException(502, "Réponse de session invalide. Réessaie ultérieurement.")
         }
     }
 
@@ -326,7 +327,10 @@ object ClientAuthManager {
                 TOKEN_IV,
                 Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
             )
-            .apply()
+            .commit()
+            .also { committed ->
+                check(committed) { "Impossible d'enregistrer la session client de façon sécurisée." }
+            }
     }
 
     private fun loadToken(context: Context): String? {
@@ -410,7 +414,7 @@ object ClientAuthManager {
             .edit()
             .remove(PENDING_TOKEN_CIPHER)
             .remove(PENDING_TOKEN_IV)
-            .apply()
+            .commit()
     }
 
     private fun clearToken(context: Context) {
@@ -418,7 +422,7 @@ object ClientAuthManager {
             .edit()
             .remove(TOKEN_CIPHER)
             .remove(TOKEN_IV)
-            .apply()
+            .commit()
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
