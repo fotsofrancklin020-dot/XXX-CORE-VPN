@@ -285,6 +285,35 @@ async function requireAdmin(
   }
 }
 
+
+
+type ChatIdentity = { id: string; username: string; status: string };
+
+async function authenticateChatUser(request: Request, env: Env): Promise<ChatIdentity | null> {
+  const authorization = request.headers.get("Authorization");
+  if (!authorization?.startsWith("Bearer ")) return null;
+  const token = authorization.slice(7).trim();
+  if (!/^[a-f0-9]{64}$/.test(token)) return null;
+  const tokenHash = await sha256(token);
+  const now = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare(
+    `SELECT u.id, u.username, u.status
+     FROM chat_sessions s JOIN chat_users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.revoked = 0 AND s.expires_at > ? LIMIT 1`
+  ).bind(tokenHash, now).first<ChatIdentity>();
+  if (!row || row.status !== "active") return null;
+  await env.DB.prepare("UPDATE chat_sessions SET last_seen_at = ? WHERE token_hash = ? AND revoked = 0").bind(now, tokenHash).run();
+  await env.DB.prepare("UPDATE chat_users SET last_seen_at = ? WHERE id = ?").bind(now, row.id).run();
+  return row;
+}
+
+function validChatMessage(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const message = value.trim();
+  if (!message || message.length > 4000 || /[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]/.test(message)) return null;
+  return message;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -315,7 +344,234 @@ export default {
         }, 503);
       }
     }
-     // CLIENT REGISTRATION - MANUAL ADMIN APPROVAL
+ 
+    // XXX-CORE CHAT - INDEPENDENT USER ACCOUNTS
+    if (request.method === "POST" && url.pathname === "/chat/register") {
+      let body: { username?: unknown; password?: unknown };
+      try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+      const username = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
+      const password = body.password;
+      if (!/^[a-z0-9_.-]{3,32}$/.test(username)) return json({ error: "Nom d'utilisateur invalide (3 à 32 caractères)." }, 400);
+      if (typeof password !== "string" || password.length < 10 || password.length > 128) return json({ error: "Le mot de passe doit contenir entre 10 et 128 caractères." }, 400);
+      try {
+        const rate = await checkIpRateLimit(env, request, "chat-register", 5, 3600);
+        if (!rate.allowed) return json({ error: "Trop de créations de comptes. Réessaie plus tard.", retry_after: rate.retryAfter }, 429);
+        const existing = await env.DB.prepare("SELECT id FROM chat_users WHERE username = ? COLLATE NOCASE LIMIT 1").bind(username).first();
+        if (existing) return json({ error: "Ce nom d'utilisateur est déjà utilisé." }, 409);
+        const id = crypto.randomUUID();
+        const now = Math.floor(Date.now() / 1000);
+        const passwordHash = await hashPassword(password);
+        await env.DB.prepare("INSERT INTO chat_users (id, username, password_hash, status, created_at, updated_at, last_seen_at) VALUES (?, ?, ?, 'active', ?, ?, ?)").bind(id, username, passwordHash, now, now, now).run();
+        return json({ status: "created", username, message: "Compte XXX-CORE Chat créé." }, 201);
+      } catch (error) {
+        console.error("CHAT_REGISTER_ERROR:", error);
+        return json({ error: "Inscription Chat temporairement indisponible." }, 503);
+      }
+    }
+
+    if (request.method === "POST" && url.pathname === "/chat/login") {
+      let body: { username?: unknown; password?: unknown };
+      try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+      const username = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
+      const password = body.password;
+      if (!/^[a-z0-9_.-]{3,32}$/.test(username) || typeof password !== "string" || password.length > 128) return json({ error: "Identifiants invalides." }, 400);
+      try {
+        const rate = await checkIpRateLimit(env, request, "chat-login", 8, 900);
+        if (!rate.allowed) return json({ error: "Trop de tentatives. Réessaie plus tard.", retry_after: rate.retryAfter }, 429);
+        const user = await env.DB.prepare("SELECT id, username, password_hash, status FROM chat_users WHERE username = ? COLLATE NOCASE LIMIT 1").bind(username).first<{ id: string; username: string; password_hash: string; status: string }>();
+        if (!user || user.status !== "active" || !(await verifyPassword(password, user.password_hash))) return json({ error: "Nom d'utilisateur ou mot de passe incorrect." }, 401);
+        const token = randomToken();
+        const tokenHash = await sha256(token);
+        const now = Math.floor(Date.now() / 1000);
+        const expiresAt = now + 30 * 24 * 60 * 60;
+        await env.DB.prepare("INSERT INTO chat_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked) VALUES (?, ?, ?, ?, ?, ?, 0)").bind(crypto.randomUUID(), user.id, tokenHash, now, now, expiresAt).run();
+        return json({ status: "authenticated", role: "chat_user", token, token_type: "Bearer", expires_at: expiresAt, user: { id: user.id, username: user.username } });
+      } catch (error) {
+        console.error("CHAT_LOGIN_ERROR:", error);
+        return json({ error: "Connexion Chat temporairement indisponible." }, 503);
+      }
+    }
+
+    if (request.method === "GET" && url.pathname === "/chat/me") {
+      try {
+        const user = await authenticateChatUser(request, env);
+        if (!user) return json({ error: "Session Chat absente ou expirée." }, 401);
+        return json({ status: "authenticated", role: "chat_user", user: { id: user.id, username: user.username } });
+      } catch (error) {
+        console.error("CHAT_SESSION_ERROR:", error);
+        return json({ error: "Vérification Chat indisponible." }, 503);
+      }
+    }
+
+    if (request.method === "POST" && url.pathname === "/chat/logout") {
+      const authorization = request.headers.get("Authorization");
+      if (!authorization?.startsWith("Bearer ")) return json({ error: "Session requise." }, 401);
+      const token = authorization.slice(7).trim();
+      if (!/^[a-f0-9]{64}$/.test(token)) return json({ error: "Session invalide." }, 401);
+      try {
+        await env.DB.prepare("UPDATE chat_sessions SET revoked = 1 WHERE token_hash = ? AND revoked = 0").bind(await sha256(token)).run();
+        return json({ status: "logged_out" });
+      } catch (error) {
+        console.error("CHAT_LOGOUT_ERROR:", error);
+        return json({ error: "Déconnexion Chat indisponible." }, 503);
+      }
+    }
+
+    if (url.pathname.startsWith("/chat/")) {
+      let user: ChatIdentity | null;
+      try { user = await authenticateChatUser(request, env); }
+      catch (error) { console.error("CHAT_AUTH_ERROR:", error); return json({ error: "Authentification Chat indisponible." }, 503); }
+      if (!user) return json({ error: "Session Chat requise." }, 401);
+
+      if (request.method === "GET" && url.pathname === "/chat/users") {
+        const query = (url.searchParams.get("q") || "").trim().toLowerCase().replace(/[%_]/g, "").slice(0, 32);
+        if (query.length < 2) return json({ users: [] });
+        try {
+          const result = await env.DB.prepare("SELECT id, username FROM chat_users WHERE status = 'active' AND id != ? AND username LIKE ? ORDER BY username LIMIT 30").bind(user.id, "%" + query + "%").all<{ id: string; username: string }>();
+          return json({ users: result.results || [] });
+        } catch (error) {
+          console.error("CHAT_USER_SEARCH_ERROR:", error);
+          return json({ error: "Recherche Chat indisponible." }, 503);
+        }
+      }
+
+      if (request.method === "GET" && url.pathname === "/chat/conversations") {
+        try {
+          const now = Math.floor(Date.now() / 1000);
+          await env.DB.prepare("INSERT OR IGNORE INTO chat_conversations (id, admin_user_id, created_at, updated_at, last_message_at) VALUES (?, ?, ?, ?, 0)").bind(crypto.randomUUID(), user.id, now, now).run();
+          const result = await env.DB.prepare(
+            `SELECT c.id, CASE WHEN c.admin_user_id IS NOT NULL THEN 'FRANKDEV' ELSE other.username END AS title,
+                    CASE WHEN c.admin_user_id IS NOT NULL THEN 'admin' ELSE 'user' END AS conversation_type,
+                    c.last_message_at,
+                    (SELECT m.body FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message,
+                    (SELECT m.sender_role FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_sender_role
+             FROM chat_conversations c
+             LEFT JOIN chat_users other ON other.id = CASE WHEN c.user_a_id = ? THEN c.user_b_id ELSE c.user_a_id END
+             WHERE c.admin_user_id = ? OR c.user_a_id = ? OR c.user_b_id = ?
+             ORDER BY c.last_message_at DESC, c.created_at DESC LIMIT 100`
+          ).bind(user.id, user.id, user.id, user.id).all();
+          return json({ conversations: result.results || [] });
+        } catch (error) {
+          console.error("CHAT_CONVERSATIONS_ERROR:", error);
+          return json({ error: "Chargement des conversations impossible." }, 503);
+        }
+      }
+
+      if (request.method === "POST" && url.pathname === "/chat/conversations") {
+        let body: { username?: unknown };
+        try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+        const targetName = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
+        if (!/^[a-z0-9_.-]{3,32}$/.test(targetName)) return json({ error: "Destinataire invalide." }, 400);
+        try {
+          const target = await env.DB.prepare("SELECT id, username FROM chat_users WHERE username = ? COLLATE NOCASE AND status = 'active' LIMIT 1").bind(targetName).first<{ id: string; username: string }>();
+          if (!target) return json({ error: "Utilisateur introuvable." }, 404);
+          if (target.id === user.id) return json({ error: "Tu ne peux pas ouvrir une conversation avec toi-même." }, 400);
+          const [a, b] = [user.id, target.id].sort();
+          const existing = await env.DB.prepare("SELECT id FROM chat_conversations WHERE user_a_id = ? AND user_b_id = ? LIMIT 1").bind(a, b).first<{ id: string }>();
+          const id = existing?.id || crypto.randomUUID();
+          if (!existing) {
+            const now = Math.floor(Date.now() / 1000);
+            await env.DB.prepare("INSERT OR IGNORE INTO chat_conversations (id, user_a_id, user_b_id, created_at, updated_at, last_message_at) VALUES (?, ?, ?, ?, ?, 0)").bind(id, a, b, now, now).run();
+          }
+          return json({ status: "ready", conversation_id: id, username: target.username });
+        } catch (error) {
+          console.error("CHAT_CREATE_CONVERSATION_ERROR:", error);
+          return json({ error: "Création de conversation impossible." }, 503);
+        }
+      }
+
+      if (request.method === "GET" && url.pathname === "/chat/messages") {
+        const conversationId = url.searchParams.get("conversation_id") || "";
+        if (!/^[0-9a-f-]{36}$/i.test(conversationId)) return json({ error: "Conversation invalide." }, 400);
+        try {
+          const conversation = await env.DB.prepare("SELECT id FROM chat_conversations WHERE id = ? AND (admin_user_id = ? OR user_a_id = ? OR user_b_id = ?) LIMIT 1").bind(conversationId, user.id, user.id, user.id).first();
+          if (!conversation) return json({ error: "Conversation introuvable." }, 404);
+          const result = await env.DB.prepare("SELECT id, sender_role, sender_username, body, created_at FROM chat_messages WHERE conversation_id = ? ORDER BY created_at DESC, id DESC LIMIT 50").bind(conversationId).all();
+          return json({ messages: (result.results || []).reverse() });
+        } catch (error) {
+          console.error("CHAT_MESSAGES_ERROR:", error);
+          return json({ error: "Chargement des messages impossible." }, 503);
+        }
+      }
+
+      if (request.method === "POST" && url.pathname === "/chat/messages") {
+        let body: { conversation_id?: unknown; message?: unknown };
+        try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+        const conversationId = typeof body.conversation_id === "string" ? body.conversation_id : "";
+        const message = validChatMessage(body.message);
+        if (!/^[0-9a-f-]{36}$/i.test(conversationId) || !message) return json({ error: "Message invalide (4 000 caractères maximum)." }, 400);
+        try {
+          const rate = await checkIpRateLimit(env, request, "chat-send", 30, 60);
+          if (!rate.allowed) return json({ error: "Envoi trop rapide. Patiente un instant.", retry_after: rate.retryAfter }, 429);
+          const conversation = await env.DB.prepare("SELECT id FROM chat_conversations WHERE id = ? AND (admin_user_id = ? OR user_a_id = ? OR user_b_id = ?) LIMIT 1").bind(conversationId, user.id, user.id, user.id).first();
+          if (!conversation) return json({ error: "Conversation introuvable." }, 404);
+          const now = Math.floor(Date.now() / 1000);
+          const messageId = crypto.randomUUID();
+          await env.DB.prepare("INSERT INTO chat_messages (id, conversation_id, sender_role, sender_user_id, sender_username, body, created_at) VALUES (?, ?, 'user', ?, ?, ?, ?)").bind(messageId, conversationId, user.id, user.username, message, now).run();
+          await env.DB.prepare("UPDATE chat_conversations SET updated_at = ?, last_message_at = ? WHERE id = ?").bind(now, now, conversationId).run();
+          return json({ status: "sent", message: { id: messageId, sender_role: "user", sender_username: user.username, body: message, created_at: now } }, 201);
+        } catch (error) {
+          console.error("CHAT_SEND_ERROR:", error);
+          return json({ error: "Envoi du message impossible." }, 503);
+        }
+      }
+      return json({ error: "Route Chat introuvable." }, 404);
+    }
+
+    // XXX-CORE CHAT - ADMIN INBOX (admin session only)
+    if (url.pathname.startsWith("/admin/chat/")) {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      if (request.method === "GET" && url.pathname === "/admin/chat/inbox") {
+        try {
+          const result = await env.DB.prepare(
+            `SELECT c.id AS conversation_id, u.username, c.last_message_at,
+                    (SELECT m.body FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message
+             FROM chat_conversations c JOIN chat_users u ON u.id = c.admin_user_id
+             WHERE c.admin_user_id IS NOT NULL ORDER BY c.last_message_at DESC, c.created_at DESC LIMIT 200`
+          ).all();
+          return json({ conversations: result.results || [] });
+        } catch (error) {
+          console.error("ADMIN_CHAT_INBOX_ERROR:", error);
+          return json({ error: "Boîte Chat indisponible." }, 503);
+        }
+      }
+      if (request.method === "GET" && url.pathname === "/admin/chat/messages") {
+        const conversationId = url.searchParams.get("conversation_id") || "";
+        if (!/^[0-9a-f-]{36}$/i.test(conversationId)) return json({ error: "Conversation invalide." }, 400);
+        try {
+          const exists = await env.DB.prepare("SELECT id FROM chat_conversations WHERE id = ? AND admin_user_id IS NOT NULL LIMIT 1").bind(conversationId).first();
+          if (!exists) return json({ error: "Conversation introuvable." }, 404);
+          const result = await env.DB.prepare("SELECT id, sender_role, sender_username, body, created_at FROM chat_messages WHERE conversation_id = ? ORDER BY created_at DESC, id DESC LIMIT 50").bind(conversationId).all();
+          return json({ messages: (result.results || []).reverse() });
+        } catch (error) {
+          console.error("ADMIN_CHAT_MESSAGES_ERROR:", error);
+          return json({ error: "Messages indisponibles." }, 503);
+        }
+      }
+      if (request.method === "POST" && url.pathname === "/admin/chat/messages") {
+        let body: { conversation_id?: unknown; message?: unknown };
+        try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+        const conversationId = typeof body.conversation_id === "string" ? body.conversation_id : "";
+        const message = validChatMessage(body.message);
+        if (!/^[0-9a-f-]{36}$/i.test(conversationId) || !message) return json({ error: "Message invalide." }, 400);
+        try {
+          const exists = await env.DB.prepare("SELECT id FROM chat_conversations WHERE id = ? AND admin_user_id IS NOT NULL LIMIT 1").bind(conversationId).first();
+          if (!exists) return json({ error: "Conversation introuvable." }, 404);
+          const now = Math.floor(Date.now() / 1000);
+          const messageId = crypto.randomUUID();
+          await env.DB.prepare("INSERT INTO chat_messages (id, conversation_id, sender_role, sender_user_id, sender_username, body, created_at) VALUES (?, ?, 'admin', NULL, 'FRANKDEV', ?, ?)").bind(messageId, conversationId, message, now).run();
+          await env.DB.prepare("UPDATE chat_conversations SET updated_at = ?, last_message_at = ? WHERE id = ?").bind(now, now, conversationId).run();
+          return json({ status: "sent", message: { id: messageId, sender_role: "admin", sender_username: "FRANKDEV", body: message, created_at: now } }, 201);
+        } catch (error) {
+          console.error("ADMIN_CHAT_SEND_ERROR:", error);
+          return json({ error: "Envoi du message impossible." }, 503);
+        }
+      }
+      return json({ error: "Route Chat introuvable." }, 404);
+    }
+
+    // CLIENT REGISTRATION - MANUAL ADMIN APPROVAL
 if (
   request.method === "POST" &&
   url.pathname === "/client/register"
