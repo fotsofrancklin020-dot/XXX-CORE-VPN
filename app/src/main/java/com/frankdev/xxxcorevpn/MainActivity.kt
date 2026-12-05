@@ -38,6 +38,7 @@ import java.util.Locale
 import org.json.JSONObject
 
 class MainActivity : Activity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(newBase)) }
 
     private val vpnRequestCode = 1001
     private val configRequestCode = 1002
@@ -1054,6 +1055,7 @@ class MainActivity : Activity() {
                         "Import Config" -> showImportOptionsDialog()
 
                         "Notifications" -> NotificationCenter.show(this@MainActivity)
+                        "XXX-CORE Chat" -> startActivity(Intent(this@MainActivity, ChatActivity::class.java))
 
                         "Groupes WhatsApp" -> showWhatsAppGroupsDialog()
 
@@ -1078,6 +1080,7 @@ class MainActivity : Activity() {
             drawerLayout.addView(optionButton)
         }
 
+        addDrawerOption("XXX-CORE Chat", android.R.drawable.ic_dialog_email)
         addDrawerOption("Notifications", android.R.drawable.ic_dialog_info)
         addDrawerOption("V2ray Settings", android.R.drawable.ic_menu_share)
         addDrawerOption("OpenVPN Settings", android.R.drawable.ic_lock_lock)
