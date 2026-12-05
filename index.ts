@@ -421,6 +421,53 @@ if (
     }, 500);
   }
 }
+
+    // FREE VPN TELEMETRY - independent from paid client subscriptions
+    if (request.method === "POST" && url.pathname === "/client/free-vpn-event") {
+      let body: { event?: string; profile_id?: string; session_id?: string; profile_name?: string; username?: string; server_address?: string; protocol?: string; };
+      try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+      const { event, profile_id: profileId, session_id: sessionId } = body;
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if ((event !== "connected" && event !== "disconnected") || typeof profileId !== "string" || !uuidPattern.test(profileId) || typeof sessionId !== "string" || !uuidPattern.test(sessionId)) return json({ error: "Invalid free VPN event" }, 400);
+      const now = Math.floor(Date.now() / 1000);
+      try {
+        const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+        const ipHash = await sha256("free-vpn-event:" + ip);
+        await env.DB.prepare(
+          `INSERT INTO free_vpn_event_limits (ip_hash, window_started_at, event_count, updated_at)
+           VALUES (?, ?, 1, ?)
+           ON CONFLICT(ip_hash) DO UPDATE SET
+             event_count = CASE WHEN free_vpn_event_limits.window_started_at <= ? THEN 1 ELSE free_vpn_event_limits.event_count + 1 END,
+             window_started_at = CASE WHEN free_vpn_event_limits.window_started_at <= ? THEN excluded.window_started_at ELSE free_vpn_event_limits.window_started_at END,
+             updated_at = excluded.updated_at`
+        ).bind(ipHash, now, now, now - 60, now - 60).run();
+        const rate = await env.DB.prepare("SELECT event_count FROM free_vpn_event_limits WHERE ip_hash = ? LIMIT 1").bind(ipHash).first<{ event_count: number }>();
+        if ((rate?.event_count || 0) > 60) return json({ error: "Too many telemetry events" }, 429);
+        if (event === "connected") {
+          const profileName = typeof body.profile_name === "string" ? body.profile_name.trim().slice(0, 80) : "";
+          const username = typeof body.username === "string" ? body.username.trim().slice(0, 64) : null;
+          const serverAddress = typeof body.server_address === "string" ? body.server_address.trim().slice(0, 255) : "";
+          const protocol = typeof body.protocol === "string" ? body.protocol.trim().toLowerCase().slice(0, 32) : "";
+          if (!profileName || !serverAddress || !/^[a-z0-9_-]{2,32}$/.test(protocol) || /[\r\n\u0000-\u001f]/.test(profileName + serverAddress + (username || ""))) return json({ error: "Incomplete free VPN profile" }, 400);
+          const result = await env.DB.prepare(
+            `INSERT INTO free_vpn_sessions (session_id, profile_id, profile_name, username, server_address, protocol, status, connected_at, last_seen_at, disconnected_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'connected', ?, ?, NULL)
+             ON CONFLICT(session_id) DO UPDATE SET profile_name=excluded.profile_name, username=excluded.username, server_address=excluded.server_address, protocol=excluded.protocol, status='connected', last_seen_at=excluded.last_seen_at, disconnected_at=NULL
+             WHERE free_vpn_sessions.profile_id = excluded.profile_id`
+          ).bind(sessionId, profileId, profileName, username || null, serverAddress, protocol, now, now).run();
+          if (result.meta.changes === 0) return json({ error: "Free VPN session identifier conflict" }, 409);
+          return json({ status: "recorded", access_mode: "FREE", event, timestamp: now });
+        }
+        await env.DB.prepare(
+          `UPDATE free_vpn_sessions SET status='disconnected', last_seen_at=?, disconnected_at=? WHERE session_id=? AND profile_id=? AND status='connected'`
+        ).bind(now, now, sessionId, profileId).run();
+        return json({ status: "recorded", access_mode: "FREE", event, timestamp: now });
+      } catch (error) {
+        console.error("FREE_VPN_EVENT_ERROR:", error);
+        return json({ error: "Unable to record free VPN event" }, 500);
+      }
+    }
+
     // CLIENT LOGIN - ANDROID AUTHENTICATION
     if (
       request.method === "POST" &&
@@ -1965,11 +2012,15 @@ if (
       }
 
       try {
+        const now = Math.floor(Date.now() / 1000);
         const result = await env.DB.prepare(
-          `SELECT id, username, active, created_at
-           FROM clients
-           ORDER BY created_at DESC`
-        ).all();
+          `SELECT c.id, c.username, c.active, c.created_at,
+             CASE WHEN EXISTS (
+               SELECT 1 FROM client_subscriptions s
+               WHERE s.client_id = c.id AND s.status = 'active' AND s.starts_at <= ? AND s.expires_at > ?
+             ) THEN 'PAID' ELSE 'UNPAID' END AS access_mode
+           FROM clients c ORDER BY c.created_at DESC`
+        ).bind(now, now).all();
 
         return json({
           status: "ok",
@@ -1979,6 +2030,25 @@ if (
         console.error("CLIENT_LIST_ERROR:", error);
 
         return json({ error: "Database query failed" }, 500);
+      }
+    }
+
+
+    // ADMIN FREE VPN SESSIONS - isolated from subscription accounts
+    if (request.method === "GET" && url.pathname === "/admin/free-vpn-sessions") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        const result = await env.DB.prepare(
+          `SELECT session_id, profile_id, profile_name, username, server_address, protocol, status, connected_at, last_seen_at, disconnected_at,
+             CASE WHEN status='disconnected' THEN 'disconnected' WHEN last_seen_at >= ? THEN 'active' ELSE 'offline' END AS presence_status
+           FROM free_vpn_sessions ORDER BY last_seen_at DESC LIMIT 200`
+        ).bind(now - 180).all();
+        return json({ status: "ok", access_mode: "FREE", server_time: now, sessions: result.results });
+      } catch (error) {
+        console.error("ADMIN_FREE_VPN_SESSIONS_ERROR:", error);
+        return json({ error: "Unable to retrieve free VPN sessions" }, 500);
       }
     }
 

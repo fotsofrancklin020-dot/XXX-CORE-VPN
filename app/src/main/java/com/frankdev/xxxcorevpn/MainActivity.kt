@@ -2221,6 +2221,11 @@ class MainActivity : Activity() {
                     FrankVpnService.EXTRA_CONFIG_EXPIRES_AT,
                     signedConfigExpiry
                 )
+                putExtra(
+                    FrankVpnService.EXTRA_PROFILE_NAME,
+                    SecurePreferenceStore.getString(this@MainActivity, "imported_vmess_name", "Custom Profile")
+                        ?: "Custom Profile"
+                )
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

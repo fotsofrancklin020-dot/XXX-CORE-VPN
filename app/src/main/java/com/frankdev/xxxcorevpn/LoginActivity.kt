@@ -490,6 +490,8 @@ class LoginActivity : Activity() {
                     username,
                     password
                 )
+                getSharedPreferences("xxx_core_access", MODE_PRIVATE).edit()
+                    .putBoolean("free_mode", false).apply()
 
                 runOnUiThread {
                     openMainActivity()
@@ -560,12 +562,15 @@ class LoginActivity : Activity() {
 
         executor.execute {
             try {
-                // Never continue account selection while a previous client session
-                // is still awaiting server-side revocation.
+                val freeMode = getSharedPreferences("xxx_core_access", MODE_PRIVATE).getBoolean("free_mode", false)
+                // A pending PAID logout must not block an independently selected FREE profile.
                 if (!ClientAuthManager.retryPendingLogout(applicationContext)) {
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) {
-                            statusText.text = "Déconnexion précédente en attente de révocation. Vérifie ta connexion Internet puis réessaie."
+                    if (freeMode) {
+                        runOnUiThread { if (!isFinishing && !isDestroyed) openMainActivity() }
+                    } else {
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) statusText.text =
+                                "Déconnexion précédente en attente de révocation. Vérifie ta connexion Internet puis réessaie."
                         }
                     }
                     return@execute
@@ -598,17 +603,12 @@ class LoginActivity : Activity() {
                     )
 
                     if (account != null) {
-                        runOnUiThread {
-                            openMainActivity()
-                        }
+                        getSharedPreferences("xxx_core_access", MODE_PRIVATE).edit()
+                            .putBoolean("free_mode", false).apply()
+                        runOnUiThread { openMainActivity() }
                         return@execute
                     }
                 }
-
-                val freeMode = getSharedPreferences(
-                    "xxx_core_access",
-                    MODE_PRIVATE
-                ).getBoolean("free_mode", false)
 
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {

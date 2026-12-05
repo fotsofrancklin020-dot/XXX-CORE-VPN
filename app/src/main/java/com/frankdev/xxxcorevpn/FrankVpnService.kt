@@ -39,6 +39,7 @@ class FrankVpnService : VpnService() {
         const val ACTION_DISCONNECT = "com.frankdev.xxxcorevpn.DISCONNECT"
         const val EXTRA_OUTBOUND_JSON = "outbound_json"
         const val EXTRA_CONFIG_EXPIRES_AT = "config_expires_at"
+        const val EXTRA_PROFILE_NAME = "profile_name"
 
         const val ACTION_ENGINE_LOG =
             "com.frankdev.xxxcorevpn.ENGINE_LOG"
@@ -76,6 +77,7 @@ class FrankVpnService : VpnService() {
     private val authExecutor = Executors.newSingleThreadExecutor()
     private val expiryHandler = Handler(Looper.getMainLooper())
     @Volatile private var signedConfigExpiresAt = 0L
+    @Volatile private var activeFreeVpnSession = false
     private val configExpiryTask = Runnable {
         if (signedConfigExpiresAt > 0L &&
             System.currentTimeMillis() / 1000L >= signedConfigExpiresAt &&
@@ -156,6 +158,20 @@ class FrankVpnService : VpnService() {
                 }
                 signedConfigExpiresAt = requestedExpiry
 
+                val freeMode = getSharedPreferences("xxx_core_access", MODE_PRIVATE).getBoolean("free_mode", false)
+                val profileName = intent.getStringExtra(EXTRA_PROFILE_NAME) ?: "Custom Profile"
+                if (freeMode) {
+                    // FREE access uses the user's own outbound and does not create a paid session.
+                    showForegroundNotification("Connexion VPN · FREE")
+                    try {
+                        startTunnel(outboundJson, true, profileName)
+                    } catch (error: Throwable) {
+                        handleConnectionFailure(error, startId)
+                    }
+                    return START_NOT_STICKY
+                }
+
+                // PAID access remains protected by server-side subscription validation.
                 authCheckInProgress = true
                 val requestedGeneration = ++authGeneration
                 showForegroundNotification("Vérification du compte client...")
@@ -169,7 +185,7 @@ class FrankVpnService : VpnService() {
                             if (instance != null || starting) return@post
                             try {
                                 Log.i(TAG, "Session client validée : " + account.username)
-                                startTunnel(outboundJson)
+                                startTunnel(outboundJson, false, profileName)
                             } catch (error: Throwable) {
                                 handleConnectionFailure(error, startId)
                             }
@@ -195,7 +211,7 @@ class FrankVpnService : VpnService() {
         showErrorNotification(error.message ?: error.javaClass.simpleName)
         stopSelf(startId)
     }
-    private fun startTunnel(outboundJson: String) {
+    private fun startTunnel(outboundJson: String, isFreeAccess: Boolean, profileName: String) {
 
         if (starting || instance != null) return
 
@@ -276,18 +292,22 @@ class FrankVpnService : VpnService() {
                 broadcastVpnState(protocolType, true)
                 startTrafficMonitoring(engine)
 
-                // Démarrage automatique de la présence client.
-                ClientPresenceHeartbeat.start(this) {
-                    Handler(Looper.getMainLooper()).post {
-                        Log.e(TAG, "Session client révoquée : arrêt immédiat du tunnel")
-                        stopTunnel()
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        showErrorNotification("Session expirée ou révoquée. Reconnecte-toi.")
-                        stopSelf()
+                if (isFreeAccess) {
+                    activeFreeVpnSession = true
+                    FreeVpnTelemetry.start(this, activeOutbound.toString(), profileName)
+                } else {
+                    activeFreeVpnSession = false
+                    ClientPresenceHeartbeat.start(this) {
+                        Handler(Looper.getMainLooper()).post {
+                            Log.e(TAG, "Session client révoquée : arrêt immédiat du tunnel")
+                            stopTunnel()
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            showErrorNotification("Session expirée ou révoquée. Reconnecte-toi.")
+                            stopSelf()
+                        }
                     }
                 }
-
-                showForegroundNotification("Moteur VPN démarré")
+                showForegroundNotification(if (isFreeAccess) "Moteur VPN démarré · FREE" else "Moteur VPN démarré · PAID")
 
             } catch (e: Throwable) {
 
@@ -580,8 +600,12 @@ class FrankVpnService : VpnService() {
         expiryHandler.removeCallbacks(configExpiryTask)
         signedConfigExpiresAt = 0L
 
-        // Arrêt automatique de la présence à la déconnexion.
+        // Stop presence without mixing FREE sessions into paid subscription state.
         ClientPresenceHeartbeat.stop()
+        if (activeFreeVpnSession) {
+            FreeVpnTelemetry.stop(this)
+            activeFreeVpnSession = false
+        }
 
         Log.i(TAG, "Arrêt du tunnel VPN")
 
