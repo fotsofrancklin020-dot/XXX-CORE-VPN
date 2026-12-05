@@ -3,6 +3,8 @@ package com.frankdev.xxxcorevpn
 import android.app.AlertDialog
 import android.animation.ValueAnimator
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -141,15 +143,52 @@ object NotificationCenter {
 
         val message = TextView(context).apply {
             text = content.toString()
-            textSize = 14f
-            setPadding(20, 12, 20, 12)
+            textSize = 13f
+            setTextColor(Color.rgb(225, 222, 242))
+            setLineSpacing(3f, 1.08f)
+            setPadding(18, 16, 18, 16)
             setTextIsSelectable(true)
+            background = GradientDrawable().apply {
+                cornerRadius = 18f
+                setColor(Color.rgb(23, 21, 43))
+                setStroke(1, Color.rgb(65, 53, 105))
+            }
         }
-        val presenceDot = TextView(context).apply { text = "●"; textSize = 18f; setTextColor(Color.rgb(0, 230, 118)); alpha = 0f; setPadding(20, 8, 8, 8) }
-        val presenceText = TextView(context).apply { text = "Présence XXX-CORE Chat : vérification…"; textSize = 13f; setPadding(4, 8, 16, 8) }
-        val panel = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val presenceRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; addView(presenceDot); addView(presenceText) }
+        val presenceDot = TextView(context).apply {
+            text = "●"; textSize = 18f; setTextColor(Color.rgb(0, 230, 118))
+            alpha = 0f; setPadding(14, 12, 8, 12)
+        }
+        val presenceText = TextView(context).apply {
+            text = "Présence XXX-CORE Chat : vérification…"
+            textSize = 13f; setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(4, 12, 12, 12)
+        }
+        val panel = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 8, 16, 12)
+            setBackgroundColor(Color.rgb(12, 10, 29))
+        }
+        val presenceRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = 16f
+                setColor(Color.rgb(29, 26, 54))
+                setStroke(1, Color.rgb(70, 58, 115))
+            }
+            addView(presenceDot); addView(presenceText)
+        }
+        val historyTitle = TextView(context).apply {
+            text = "HISTORIQUE DES SESSIONS"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.1f
+            setTextColor(Color.rgb(0, 210, 255))
+            setPadding(4, 18, 4, 10)
+        }
         panel.addView(presenceRow)
+        panel.addView(historyTitle)
         val scroll = ScrollView(context).apply {
             addView(
                 message,
@@ -177,7 +216,21 @@ object NotificationCenter {
                     }
                     .show()
             }
-            .show()
+            .create()
+        dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawable(GradientDrawable().apply {
+                cornerRadius = 22f
+                setColor(Color.rgb(12, 10, 29))
+                setStroke(1, Color.rgb(75, 58, 125))
+            })
+            dialog.findViewById<TextView>(android.R.id.alertTitle)?.apply {
+                setTextColor(Color.rgb(0, 210, 255))
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(Color.rgb(0, 210, 255))
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(Color.rgb(190, 120, 255))
+        }
+        dialog.show()
         loadChatPresence(context, dialog, presenceDot, presenceText)
     }
 
