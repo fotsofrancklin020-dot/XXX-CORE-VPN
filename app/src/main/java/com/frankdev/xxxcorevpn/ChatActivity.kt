@@ -3,6 +3,10 @@ package com.frankdev.xxxcorevpn
 import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.animation.ValueAnimator
+import android.view.animation.LinearInterpolator
 import android.graphics.Color
 import android.view.View
 import android.widget.Button
@@ -18,6 +22,57 @@ class ChatActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var scroll: ScrollView
     private var conversationId: String? = null
+
+    private val presenceHandler = Handler(Looper.getMainLooper())
+    private var presencePolling = false
+    private var onlineCountView: TextView? = null
+    private val presenceAnimations = mutableListOf<ValueAnimator>()
+    private val presenceTask = object : Runnable {
+        override fun run() {
+            if (!presencePolling || isFinishing) return
+            task({ ChatAuthManager.presence(this@ChatActivity) }) { presence ->
+                if (presencePolling && !isFinishing) {
+                    onlineCountView?.text = "● ${presence.onlineCount} en ligne"
+                }
+            }
+            presenceHandler.postDelayed(this, 30_000L)
+        }
+    }
+
+    private fun startPresence() {
+        presencePolling = true
+        presenceHandler.removeCallbacks(presenceTask)
+        presenceTask.run()
+    }
+
+    private fun stopPresence() {
+        presencePolling = false
+        presenceHandler.removeCallbacks(presenceTask)
+        presenceAnimations.forEach { it.cancel() }
+        presenceAnimations.clear()
+    }
+
+    private fun addOnlineIndicator(parent: LinearLayout, online: Boolean) {
+        val dot = TextView(this).apply {
+            text = "●"
+            textSize = 17f
+            setTextColor(if (online) Color.rgb(0, 230, 118) else Color.DKGRAY)
+            setPadding(8, 8, 8, 8)
+        }
+        parent.addView(dot)
+        if (online) {
+            val pulse = ValueAnimator.ofFloat(0.25f, 1f).apply {
+                duration = 1300L
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                interpolator = LinearInterpolator()
+                addUpdateListener { dot.alpha = it.animatedValue as Float }
+                start()
+            }
+            presenceAnimations.add(pulse)
+        }
+    }
+
 
     private val translations = mapOf(
         "en" to mapOf("title" to "XXX-CORE CHAT", "username" to "Username", "password" to "Password (10 characters minimum)", "login" to "SIGN IN", "register" to "CREATE ACCOUNT", "back" to "BACK", "new" to "NEW CONVERSATION", "username_exact" to "Exact username", "new_title" to "New conversation", "cancel" to "Cancel", "open" to "Open", "refresh" to "REFRESH", "logout" to "CHAT LOGOUT", "conversation" to "CONVERSATION", "write" to "Write a message…", "send" to "SEND", "error" to "Unknown error"),
@@ -86,6 +141,9 @@ class ChatActivity : Activity() {
     private fun inbox() {
         root.removeAllViews()
         title(t("title"))
+        onlineCountView = TextView(this).apply { text = "● Présence en ligne…"; textSize = 14f; setTextColor(Color.rgb(0, 230, 118)); setPadding(4, 4, 4, 12) }
+        root.addView(onlineCountView)
+        startPresence()
         button(t("new")) {
             val input = EditText(this).apply { hint = t("username_exact") }
             AlertDialog.Builder(this).setTitle(t("new_title")).setView(input)
@@ -102,16 +160,29 @@ class ChatActivity : Activity() {
             task({ ChatAuthManager.logout(this) }) { auth() }
         }
         task({ ChatAuthManager.conversations(this) }) { conversations ->
+            val online = try { ChatAuthManager.presence(this).onlineUsers.toSet() } catch (_: Exception) { emptySet() }
             conversations.forEach { item ->
-                button(item.title + if (item.lastMessage.isBlank()) "" else "\n" + item.lastMessage) {
-                    conversationId = item.id
-                    messages()
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
                 }
+                addOnlineIndicator(row, online.any { it.equals(item.title, ignoreCase = true) })
+                val entry = Button(this).apply {
+                    text = item.title + if (item.lastMessage.isBlank()) "" else "\n" + item.lastMessage
+                    setOnClickListener {
+                        stopPresence()
+                        conversationId = item.id
+                        messages()
+                    }
+                }
+                row.addView(entry, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                root.addView(row)
             }
         }
     }
 
     private fun messages() {
+        stopPresence()
         root.removeAllViews()
         title(t("conversation"))
         button(t("back")) { inbox() }
@@ -152,6 +223,7 @@ class ChatActivity : Activity() {
     }
 
     override fun onDestroy() {
+        stopPresence()
         executor.shutdown()
         super.onDestroy()
     }
