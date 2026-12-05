@@ -2107,12 +2107,12 @@ if (
       try {
         const results = await env.DB.batch([
           env.DB.prepare(
-            `UPDATE client_sessions
-             SET revoked = 1,
-                 disconnected_at = ?
+            `UPDATE client_auth_sessions
+             SET revoked = 1
              WHERE id = ?
-               AND revoked = 0`
-          ).bind(now, sessionId),
+               AND revoked = 0
+               AND expires_at > ?`
+          ).bind(sessionId, now),
 
           env.DB.prepare(
             `INSERT INTO admin_logs
@@ -2121,8 +2121,8 @@ if (
              WHERE changes() > 0`
           ).bind(
             crypto.randomUUID(),
-            "CLIENT_SESSION_DISCONNECTED",
-            `Client session disconnected: ${sessionId}`,
+            "CLIENT_AUTH_SESSION_REVOKED",
+            `Client authentication session revoked: ${sessionId}`,
             now
           ),
         ]);
