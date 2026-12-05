@@ -15,31 +15,37 @@ object ClientPresenceHeartbeat {
     private var scheduler: ScheduledExecutorService? = null
     private var heartbeatTask: ScheduledFuture<*>? = null
     @Volatile private var running = false
+    // Invalidates callbacks from an earlier tunnel session, including a network
+    // request that was already running when stop() was called.
+    private var generation = 0L
 
     fun start(context: Context, onSessionInvalid: () -> Unit) {
         synchronized(lock) {
             if (running) return
 
             val appContext = context.applicationContext
+            val sessionGeneration = ++generation
             val executor = Executors.newSingleThreadScheduledExecutor()
             scheduler = executor
             running = true
 
             heartbeatTask = executor.scheduleWithFixedDelay({
-                if (!running) return@scheduleWithFixedDelay
+                if (!isCurrentSession(sessionGeneration)) {
+                    return@scheduleWithFixedDelay
+                }
 
                 try {
                     val account = ClientAuthManager.verifySession(appContext)
                     if (account == null) {
                         Log.e(TAG, "Session client absente : arrêt de sécurité")
-                        notifyInvalid(onSessionInvalid)
+                        notifyInvalid(sessionGeneration, onSessionInvalid)
                     } else {
                         Log.d(TAG, "Présence client vérifiée")
                     }
                 } catch (error: ClientAuthException) {
                     if (error.httpCode == 401 || error.httpCode == 403) {
                         Log.e(TAG, "Session client révoquée ou abonnement invalide")
-                        notifyInvalid(onSessionInvalid)
+                        notifyInvalid(sessionGeneration, onSessionInvalid)
                     } else {
                         // A 5xx response is not proof that the session was revoked.
                         Log.w(TAG, "Serveur temporairement indisponible", error)
@@ -54,15 +60,36 @@ object ClientPresenceHeartbeat {
         }
     }
 
-    private fun notifyInvalid(callback: () -> Unit) {
-        if (!running) return
-        stop()
-        callback()
+    private fun isCurrentSession(expectedGeneration: Long): Boolean =
+        synchronized(lock) {
+            running && generation == expectedGeneration
+        }
+
+    private fun notifyInvalid(
+        expectedGeneration: Long,
+        callback: () -> Unit
+    ) {
+        val shouldNotify = synchronized(lock) {
+            if (!running || generation != expectedGeneration) {
+                false
+            } else {
+                running = false
+                generation++
+                heartbeatTask?.cancel(true)
+                heartbeatTask = null
+                scheduler?.shutdownNow()
+                scheduler = null
+                true
+            }
+        }
+
+        if (shouldNotify) callback()
     }
 
     fun stop() {
         synchronized(lock) {
             running = false
+            generation++
             heartbeatTask?.cancel(true)
             heartbeatTask = null
             scheduler?.shutdownNow()
