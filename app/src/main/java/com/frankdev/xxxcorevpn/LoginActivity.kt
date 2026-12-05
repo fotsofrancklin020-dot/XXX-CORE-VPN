@@ -560,6 +560,9 @@ class LoginActivity : Activity() {
 
         executor.execute {
             try {
+                // Recover a logout interrupted by process death before checking accounts.
+                ClientAuthManager.retryPendingLogout(applicationContext)
+
                 if (AdminAuthManager.hasStoredToken(this)) {
                     val adminValid = AdminAuthManager.verifySession(
                         applicationContext
