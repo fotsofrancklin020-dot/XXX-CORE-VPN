@@ -408,14 +408,19 @@ export default {
         const user = await authenticateChatUser(request, env);
         if (!user) return json({ error: "Session Chat absente ou expirée." }, 401);
         const now = Math.floor(Date.now() / 1000);
-        const online = await env.DB.prepare(
-          "SELECT id, username FROM chat_users WHERE status = 'active' AND last_seen_at >= ? ORDER BY username LIMIT 200"
-        ).bind(now - 90).all<{ id: string; username: string }>();
+        const [online, total] = await Promise.all([
+          env.DB.prepare(
+            "SELECT id, username FROM chat_users WHERE status = 'active' AND last_seen_at >= ? ORDER BY username LIMIT 200"
+          ).bind(now - 90).all<{ id: string; username: string }>(),
+          env.DB.prepare(
+            "SELECT COUNT(*) AS count FROM chat_users WHERE status = 'active' AND last_seen_at >= ?" 
+          ).bind(now - 90).first<{ count: number }>()
+        ]);
         return json({
           status: "ok",
           current_user_id: user.id,
           online_users: online.results || [],
-          online_count: online.results?.length || 0,
+          online_count: total?.count || 0,
           checked_at: now
         });
       } catch (error) {
