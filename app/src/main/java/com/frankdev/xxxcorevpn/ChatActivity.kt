@@ -33,6 +33,7 @@ class ChatActivity : Activity() {
             task({ ChatAuthManager.presence(this@ChatActivity) }) { presence ->
                 if (presencePolling && !isFinishing) {
                     onlineCountView?.text = "● ${presence.onlineCount} en ligne"
+                    onlineCountView?.alpha = 1f
                 }
             }
             presenceHandler.postDelayed(this, 30_000L)
@@ -160,8 +161,9 @@ class ChatActivity : Activity() {
         button(t("logout")) {
             task({ ChatAuthManager.logout(this) }) { auth() }
         }
-        task({ ChatAuthManager.conversations(this) }) { conversations ->
-            val online = try { ChatAuthManager.presence(this).onlineUsers.toSet() } catch (_: Exception) { emptySet() }
+        task({ Pair(ChatAuthManager.conversations(this), ChatAuthManager.presence(this).onlineUsers.toSet()) }) { result ->
+            val conversations = result.first
+            val online = result.second
             conversations.forEach { item ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
