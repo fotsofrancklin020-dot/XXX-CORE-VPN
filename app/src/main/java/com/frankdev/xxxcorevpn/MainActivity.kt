@@ -2199,6 +2199,10 @@ class MainActivity : Activity() {
                     FrankVpnService.EXTRA_OUTBOUND_JSON,
                     outboundJson
                 )
+                putExtra(
+                    FrankVpnService.EXTRA_CONFIG_EXPIRES_AT,
+                    signedConfigExpiry
+                )
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
