@@ -22,6 +22,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 class AdminActivity : Activity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(newBase)) }
 
     private val executor = Executors.newSingleThreadExecutor()
 
