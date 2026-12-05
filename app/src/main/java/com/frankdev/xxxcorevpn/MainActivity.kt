@@ -1721,21 +1721,36 @@ class MainActivity : Activity() {
                     .edit()
                     .remove("free_mode")
                     .apply()
-                Thread {
-                    val revoked = ClientAuthManager.logout(applicationContext)
+                Thread({
+                    val revoked = try {
+                        ClientAuthManager.logout(applicationContext)
+                    } catch (_: Exception) {
+                        // Never leave the user trapped in MainActivity because
+                        // a network, crypto or WorkManager operation failed.
+                        false
+                    }
+
                     runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+
                         Toast.makeText(
                             this,
-                            if (revoked) "Session client fermée." else "Session locale effacée. Révocation distante à confirmer.",
+                            if (revoked) {
+                                "Session client fermée."
+                            } else {
+                                "Déconnexion locale effectuée. Révocation serveur en attente de confirmation."
+                            },
                             Toast.LENGTH_LONG
                         ).show()
+
                         startActivity(Intent(this, LoginActivity::class.java).apply {
                             putExtra("show_access_selector", true)
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TASK
                         })
                         finish()
                     }
-                }.start()
+                }, "xxx-core-client-logout").start()
             }
             .show()
     }
