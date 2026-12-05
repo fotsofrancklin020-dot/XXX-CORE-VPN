@@ -71,6 +71,7 @@ class FrankVpnService : VpnService() {
     private var instance: Instance? = null
     private var starting = false
     @Volatile private var authCheckInProgress = false
+    @Volatile private var authGeneration = 0L
     private val authExecutor = Executors.newSingleThreadExecutor()
 
     private val trafficThread = HandlerThread("XXXCore-Traffic").apply { start() }
@@ -103,6 +104,8 @@ class FrankVpnService : VpnService() {
         when (intent?.action) {
 
             ACTION_DISCONNECT -> {
+                authGeneration++
+                authCheckInProgress = false
                 Log.i(TAG, "Déconnexion demandée")
                 stopTunnel()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -127,12 +130,14 @@ class FrankVpnService : VpnService() {
                 }
 
                 authCheckInProgress = true
+                val requestedGeneration = ++authGeneration
                 showForegroundNotification("Vérification du compte client...")
                 authExecutor.execute {
                     try {
                         val account = ClientAuthManager.verifySession(applicationContext)
                         if (account == null) throw ClientAuthException(401, "Compte client non connecté.")
                         Handler(Looper.getMainLooper()).post {
+                            if (requestedGeneration != authGeneration) return@post
                             authCheckInProgress = false
                             if (instance != null || starting) return@post
                             try {
@@ -144,6 +149,7 @@ class FrankVpnService : VpnService() {
                         }
                     } catch (error: Throwable) {
                         Handler(Looper.getMainLooper()).post {
+                            if (requestedGeneration != authGeneration) return@post
                             authCheckInProgress = false
                             handleConnectionFailure(error, startId)
                         }
