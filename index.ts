@@ -323,7 +323,7 @@ if (
       return json({
         error: "Trop de demandes d'inscription depuis cette connexion.",
         retry_after: limit.retryAfter,
-      }, 429,);
+      }, 429);
     }
   } catch (error) {
     console.error("CLIENT_REGISTRATION_RATE_LIMIT_ERROR:", error);
@@ -1538,6 +1538,13 @@ if (
       }
 
       try {
+        // A valid administrator secret clears the failed-attempt window.
+        const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+        const attemptKey = await sha256(`xxxcore-rate:admin-login:${ip}`);
+        await env.DB.prepare(
+          "DELETE FROM client_login_attempts WHERE attempt_key = ?"
+        ).bind(attemptKey).run();
+
         const token = randomToken();
         const tokenHash = await sha256(token);
         const now = Math.floor(Date.now() / 1000);
