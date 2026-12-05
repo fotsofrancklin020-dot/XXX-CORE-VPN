@@ -103,10 +103,22 @@ object ClientAuthManager {
             } catch (_: Exception) {
                 false
             }
-            if (pendingSaved) {
-                if (!revokePendingLogout(context)) {
-                    schedulePendingLogoutRetry(context)
+            val revoked = if (pendingSaved) {
+                revokePendingLogout(context)
+            } else {
+                // Even if local storage is unavailable, make a best-effort
+                // direct revocation with the token still held in memory.
+                try {
+                    val logoutResponse = request("/client/logout", JSONObject(), token)
+                    logoutResponse.optString("status") == "logged_out"
+                } catch (error: ClientAuthException) {
+                    error.httpCode == 401 || error.httpCode == 403
+                } catch (_: Exception) {
+                    false
                 }
+            }
+            if (pendingSaved && !revoked) {
+                schedulePendingLogoutRetry(context)
             }
             throw IllegalStateException(
                 "Session non enregistrée sur cet appareil. Recommence la connexion.",
