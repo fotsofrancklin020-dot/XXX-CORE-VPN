@@ -13,6 +13,7 @@ import android.widget.TextView
 import android.widget.Toast
 
 class SettingsActivity : Activity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(newBase)) }
 
     private val prefs by lazy {
         getSharedPreferences("xxx_core_prefs", MODE_PRIVATE)
@@ -28,6 +29,7 @@ class SettingsActivity : Activity() {
     private val options = arrayOf(
         "Custom Server",
         "Theme Settings",
+        "Language / Langue",
         "App Settings",
         "V2ray Settings",
         "OpenVPN Settings",
@@ -79,6 +81,8 @@ class SettingsActivity : Activity() {
                 setOnClickListener {
                     if (option == "Theme Settings") {
                         showThemeSelector()
+                    } else if (option == "Language / Langue") {
+                        showLanguageSelector()
                     } else {
                         Toast.makeText(
                             this@SettingsActivity,
@@ -93,6 +97,18 @@ class SettingsActivity : Activity() {
 
         setContentView(scrollView)
         applySelectedTheme(layout, title)
+    }
+
+    private fun showLanguageSelector() {
+        val labels = arrayOf("Français", "English", "Español", "Português", "Deutsch", "العربية", "System default")
+        val codes = arrayOf("fr", "en", "es", "pt", "de", "ar", "")
+        val selected = codes.indexOf(AppLanguage.currentCode(this)).coerceAtLeast(0)
+        AlertDialog.Builder(this).setTitle("Application language")
+            .setSingleChoiceItems(labels, selected) { dialog, which ->
+                AppLanguage.setLanguage(this, codes[which])
+                dialog.dismiss()
+                recreate()
+            }.setNegativeButton("Cancel", null).show()
     }
 
     @Suppress("DEPRECATION")
