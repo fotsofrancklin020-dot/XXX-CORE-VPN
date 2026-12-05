@@ -158,13 +158,22 @@ object ClientAuthManager {
      */
     @Synchronized
     fun logout(context: Context): Boolean {
-        val token = loadToken(context)
+        val token = try {
+            loadToken(context)
+        } catch (_: Exception) {
+            // Keep damaged credentials on disk: deleting them would make
+            // remote revocation impossible to retry safely.
+            return false
+        }
+
         if (token == null) {
-            clearToken(context)
+            if (hasActiveTokenMaterial(context)) return false
             return !hasPendingLogout(context) || retryPendingLogout(context)
         }
 
-        savePendingLogout(context, token)
+        // Do not erase the active token unless its encrypted revocation copy
+        // has been synchronously persisted and verified.
+        if (!savePendingLogout(context, token)) return false
         clearToken(context)
 
         val revoked = revokePendingLogout(context)
@@ -182,21 +191,23 @@ object ClientAuthManager {
     }
 
     private fun revokePendingLogout(context: Context): Boolean {
-        val token = loadPendingLogout(context) ?: return true
         return try {
+            val token = loadPendingLogout(context)
+                ?: return !hasPendingLogout(context)
             val response = request("/client/logout", JSONObject(), token)
             val done = response.optString("status") == "logged_out"
             if (done) clearPendingLogout(context)
             done
         } catch (error: ClientAuthException) {
             if (error.httpCode == 401 || error.httpCode == 403) {
-                // An invalid/expired token cannot keep an active server session.
+                // The server rejected this credential as invalid or expired.
                 clearPendingLogout(context)
                 true
             } else {
                 false
             }
         } catch (_: Exception) {
+            // Missing/corrupt encrypted queue data must remain pending.
             false
         }
     }
@@ -215,9 +226,16 @@ object ClientAuthManager {
         )
     }
 
-    internal fun hasPendingLogout(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .contains(PENDING_TOKEN_CIPHER)
+    internal fun hasPendingLogout(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.contains(PENDING_TOKEN_CIPHER) ||
+            prefs.contains(PENDING_TOKEN_IV)
+    }
+
+    private fun hasActiveTokenMaterial(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.contains(TOKEN_CIPHER) || prefs.contains(TOKEN_IV)
+    }
 
     private fun request(
         path: String,
@@ -308,63 +326,73 @@ object ClientAuthManager {
         )
 
         val encryptedText = prefs.getString(TOKEN_CIPHER, null)
-            ?: return null
         val ivText = prefs.getString(TOKEN_IV, null)
-            ?: return null
-
-        return try {
-            val encrypted = Base64.decode(encryptedText, Base64.NO_WRAP)
-            val iv = Base64.decode(ivText, Base64.NO_WRAP)
-
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(
-                Cipher.DECRYPT_MODE,
-                getOrCreateSecretKey(),
-                GCMParameterSpec(128, iv)
-            )
-
-            String(cipher.doFinal(encrypted), Charsets.UTF_8)
-        } catch (_: Exception) {
-            clearToken(context)
-            null
+        if (encryptedText == null && ivText == null) return null
+        require(!encryptedText.isNullOrBlank() && !ivText.isNullOrBlank()) {
+            "Jeton client incomplet : conservation pour diagnostic sécurisé."
         }
+
+        val encrypted = Base64.decode(encryptedText, Base64.NO_WRAP)
+        val iv = Base64.decode(ivText, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            getOrCreateSecretKey(),
+            GCMParameterSpec(128, iv)
+        )
+        val token = String(cipher.doFinal(encrypted), Charsets.UTF_8)
+        require(token.matches(Regex("[0-9a-f]{64}"))) {
+            "Jeton client illisible : conservation pour diagnostic sécurisé."
+        }
+        return token
     }
 
-    private fun savePendingLogout(context: Context, token: String) {
+    private fun savePendingLogout(context: Context, token: String): Boolean {
+        require(token.matches(Regex("[0-9a-f]{64}"))) {
+            "Jeton de révocation invalide."
+        }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(PENDING_TOKEN_CIPHER, Base64.encodeToString(encrypted, Base64.NO_WRAP))
-            .putString(PENDING_TOKEN_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+        val encryptedText = Base64.encodeToString(
+            cipher.doFinal(token.toByteArray(Charsets.UTF_8)),
+            Base64.NO_WRAP
+        )
+        val ivText = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        val committed = prefs.edit()
+            .putString(PENDING_TOKEN_CIPHER, encryptedText)
+            .putString(PENDING_TOKEN_IV, ivText)
             .commit()
+
+        return committed &&
+            prefs.getString(PENDING_TOKEN_CIPHER, null) == encryptedText &&
+            prefs.getString(PENDING_TOKEN_IV, null) == ivText
     }
 
     private fun loadPendingLogout(context: Context): String? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val encryptedText = prefs.getString(PENDING_TOKEN_CIPHER, null) ?: return null
-        val ivText = prefs.getString(PENDING_TOKEN_IV, null) ?: return null
-        return try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(
-                Cipher.DECRYPT_MODE,
-                getOrCreateSecretKey(),
-                GCMParameterSpec(128, Base64.decode(ivText, Base64.NO_WRAP))
-            )
-            val token = String(
-                cipher.doFinal(Base64.decode(encryptedText, Base64.NO_WRAP)),
-                Charsets.UTF_8
-            )
-            if (token.matches(Regex("[0-9a-f]{64}"))) token
-            else {
-                clearPendingLogout(context)
-                null
-            }
-        } catch (_: Exception) {
-            clearPendingLogout(context)
-            null
+        val encryptedText = prefs.getString(PENDING_TOKEN_CIPHER, null)
+        val ivText = prefs.getString(PENDING_TOKEN_IV, null)
+        if (encryptedText == null && ivText == null) return null
+        require(!encryptedText.isNullOrBlank() && !ivText.isNullOrBlank()) {
+            "Jeton de révocation incomplet : nouvelle tentative nécessaire."
         }
+
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            getOrCreateSecretKey(),
+            GCMParameterSpec(128, Base64.decode(ivText, Base64.NO_WRAP))
+        )
+        val token = String(
+            cipher.doFinal(Base64.decode(encryptedText, Base64.NO_WRAP)),
+            Charsets.UTF_8
+        )
+        require(token.matches(Regex("[0-9a-f]{64}"))) {
+            "Jeton de révocation illisible : conservation de la file d'attente."
+        }
+        return token
     }
 
     private fun clearPendingLogout(context: Context) {
