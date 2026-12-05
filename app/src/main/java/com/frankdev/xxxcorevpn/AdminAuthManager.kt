@@ -307,23 +307,45 @@ object AdminAuthManager {
 
     // ADMIN LOGOUT
 
-    fun logout(context: Context) {
-        val token = loadToken(context)
-
-        if (token == null) {
-            clearToken(context)
-            return
+    @Synchronized
+    fun logout(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val token = try {
+            loadToken(context)
+        } catch (_: Exception) {
+            return false
         }
 
-        try {
-            request(
+        if (token == null) {
+            // Do not silently erase a partial/corrupt credential: the server
+            // session may still exist and cannot be revoked without its token.
+            return !prefs.contains(TOKEN_CIPHER) && !prefs.contains(TOKEN_IV)
+        }
+
+        return try {
+            val response = request(
                 "/admin/logout",
                 "POST",
                 JSONObject(),
                 token
             )
-        } finally {
-            clearToken(context)
+            if (response.optString("status") == "logged_out") {
+                clearToken(context)
+                true
+            } else {
+                false
+            }
+        } catch (error: AdminAuthException) {
+            if (error.httpCode == 401 || error.httpCode == 403) {
+                // Server confirms this credential is no longer authorized.
+                clearToken(context)
+                true
+            } else {
+                // Preserve the encrypted token so the administrator can retry.
+                false
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 
