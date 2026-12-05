@@ -27,7 +27,8 @@ class ChatActivity : Activity() {
     private val presenceHandler = Handler(Looper.getMainLooper())
     private var presencePolling = false
     private var onlineCountView: TextView? = null
-    private val presenceAnimations = mutableListOf<ValueAnimator>()
+    private val presenceAnimations = mutableMapOf<TextView, ValueAnimator>()
+    private val conversationDots = mutableMapOf<String, TextView>()
     private val presenceTask = object : Runnable {
         override fun run() {
             if (!presencePolling || isFinishing) return
@@ -35,6 +36,7 @@ class ChatActivity : Activity() {
                 if (presencePolling && !isFinishing) {
                     onlineCountView?.text = "● ${presence.onlineCount} en ligne"
                     onlineCountView?.alpha = 1f
+                    updatePresenceDots(presence.onlineUsers.toSet())
                 }
             }
             presenceHandler.postDelayed(this, 30_000L)
@@ -50,29 +52,42 @@ class ChatActivity : Activity() {
     private fun stopPresence() {
         presencePolling = false
         presenceHandler.removeCallbacks(presenceTask)
-        presenceAnimations.forEach { it.cancel() }
+        presenceAnimations.values.forEach { it.cancel() }
         presenceAnimations.clear()
     }
 
-    private fun addOnlineIndicator(parent: LinearLayout, online: Boolean) {
+    private fun addOnlineIndicator(parent: LinearLayout): TextView {
         val dot = TextView(this).apply {
             text = "●"
             textSize = 17f
             setTextColor(Color.rgb(0, 230, 118))
-            alpha = if (online) 1f else 0f
+            alpha = 0f
             setPadding(8, 8, 8, 8)
         }
         parent.addView(dot)
-        if (online) {
-            val pulse = ValueAnimator.ofFloat(0.25f, 1f).apply {
-                duration = 1300L
-                repeatCount = ValueAnimator.INFINITE
-                repeatMode = ValueAnimator.REVERSE
-                interpolator = LinearInterpolator()
-                addUpdateListener { dot.alpha = it.animatedValue as Float }
-                start()
+        return dot
+    }
+
+    private fun updatePresenceDots(onlineUsers: Set<String>) {
+        val online = onlineUsers.map { it.trim().lowercase(java.util.Locale.ROOT) }.toSet()
+        conversationDots.forEach { (username, dot) ->
+            val isOnline = username in online
+            val running = presenceAnimations[dot]
+            if (isOnline && running == null) {
+                dot.alpha = 0.25f
+                presenceAnimations[dot] = ValueAnimator.ofFloat(0.25f, 1f).apply {
+                    duration = 1300L
+                    repeatCount = ValueAnimator.INFINITE
+                    repeatMode = ValueAnimator.REVERSE
+                    interpolator = LinearInterpolator()
+                    addUpdateListener { dot.alpha = it.animatedValue as Float }
+                    start()
+                }
+            } else if (!isOnline) {
+                running?.cancel()
+                presenceAnimations.remove(dot)
+                dot.alpha = 0f
             }
-            presenceAnimations.add(pulse)
         }
     }
 
@@ -168,12 +183,14 @@ class ChatActivity : Activity() {
         task({ Pair(ChatAuthManager.conversations(this), ChatAuthManager.presence(this).onlineUsers.toSet()) }) { result ->
             val conversations = result.first
             val online = result.second
+            conversationDots.clear()
             conversations.forEach { item ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = android.view.Gravity.CENTER_VERTICAL
                 }
-                addOnlineIndicator(row, online.any { it.equals(item.title, ignoreCase = true) })
+                val dot = addOnlineIndicator(row)
+                conversationDots[item.title.trim().lowercase(java.util.Locale.ROOT)] = dot
                 val entry = Button(this).apply {
                     text = item.title + if (item.lastMessage.isBlank()) "" else "\n" + item.lastMessage
                     setOnClickListener {
@@ -185,6 +202,7 @@ class ChatActivity : Activity() {
                 row.addView(entry, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 root.addView(row)
             }
+            updatePresenceDots(online)
         }
     }
 
