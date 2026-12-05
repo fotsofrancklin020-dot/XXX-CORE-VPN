@@ -16,6 +16,8 @@ import android.content.pm.PackageManager
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Build
 import android.text.InputType
 import android.view.Gravity
@@ -55,6 +57,10 @@ class MainActivity : Activity() {
     // JOURNAUX THRONECORE
     private lateinit var engineLogView: TextView
     private val engineLogLines = mutableListOf<String>()
+    private val pendingEngineLogLines = mutableListOf<String>()
+    private val logFlushHandler = Handler(Looper.getMainLooper())
+    private var logFlushScheduled = false
+    private var lastConnectionButtonVisualState = -1
     private var engineLogReceiverRegistered = false
 
     private lateinit var uploadTrafficView: TextView
@@ -221,9 +227,17 @@ class MainActivity : Activity() {
         val button = vpnButton ?: return
         val realTraffic = vpnEngineActive && vpnTrafficDetected
         val canStop = vpnEngineActive || vpnStartRequested
-        button.text = when {
-            realTraffic -> "CONNECTED"
-            canStop -> "RECONNECTION"
+        val visualState = when {
+            realTraffic -> 2
+            canStop -> 1
+            else -> 0
+        }
+        if (visualState == lastConnectionButtonVisualState) return
+        lastConnectionButtonVisualState = visualState
+
+        button.text = when (visualState) {
+            2 -> "CONNECTED"
+            1 -> "RECONNECTION"
             else -> "CONNECTION"
         }
         button.contentDescription = if (canStop) {
@@ -234,9 +248,9 @@ class MainActivity : Activity() {
         button.background = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.OVAL
             setColor(
-                when {
-                    realTraffic -> android.graphics.Color.rgb(15, 145, 105)
-                    canStop -> android.graphics.Color.rgb(145, 75, 175)
+                when (visualState) {
+                    2 -> android.graphics.Color.rgb(15, 145, 105)
+                    1 -> android.graphics.Color.rgb(145, 75, 175)
                     else -> android.graphics.Color.rgb(0, 115, 190)
                 }
             )
@@ -828,32 +842,52 @@ class MainActivity : Activity() {
         if (requestCode == 1101) refreshDeviceLogHeader()
     }
 
-    // AJOUTER UN JOURNAL
+    // Regroupe les événements rapprochés pour éviter de reconstruire le journal
+    // complet à chaque ligne émise par le moteur.
+    private val engineLogFlushTask = Runnable {
+        logFlushScheduled = false
+        if (!::engineLogView.isInitialized) {
+            pendingEngineLogLines.clear()
+            return@Runnable
+        }
+        if (pendingEngineLogLines.isEmpty()) return@Runnable
+
+        if (engineLogLines.isEmpty()) engineLogLines.add(buildDeviceNetworkHeader())
+        engineLogLines.addAll(pendingEngineLogLines)
+        pendingEngineLogLines.clear()
+
+        while (engineLogLines.size > 100) {
+            engineLogLines.removeAt(0)
+        }
+        engineLogView.text = engineLogLines.joinToString("\\n")
+    }
+
     private fun appendEngineLog(level: Int, message: String) {
-        runOnUiThread {
-            if (!::engineLogView.isInitialized) {
-                return@runOnUiThread
-            }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread { appendEngineLog(level, message) }
+            return
+        }
+        if (!::engineLogView.isInitialized) return
 
-            val cleanedMessage = message
-                .replace(Regex("(?i)Throne\\s*Core"), "service VPN")
-                .replace(Regex("(?i)ThroneCore"), "service VPN")
-            val line = "[${currentTimeLabel()}] [NIVEAU $level] $cleanedMessage"
+        val cleanedMessage = message
+            .replace(Regex("(?i)Throne\\\\s*Core"), "service VPN")
+            .replace(Regex("(?i)ThroneCore"), "service VPN")
+        val line = "[${currentTimeLabel()}] [NIVEAU $level] $cleanedMessage"
 
-            if (engineLogLines.isEmpty()) engineLogLines.add(buildDeviceNetworkHeader())
-            engineLogLines.add(line)
+        if (pendingEngineLogLines.size >= 300) pendingEngineLogLines.removeAt(0)
+        pendingEngineLogLines.add(line)
 
-            while (engineLogLines.size > 100) {
-                engineLogLines.removeAt(0)
-            }
-
-            engineLogView.text =
-                engineLogLines.joinToString("\n")
+        if (!logFlushScheduled) {
+            logFlushScheduled = true
+            logFlushHandler.postDelayed(engineLogFlushTask, 250L)
         }
     }
 
     // EFFACER LES JOURNAUX
     private fun clearEngineLogs() {
+        logFlushHandler.removeCallbacks(engineLogFlushTask)
+        logFlushScheduled = false
+        pendingEngineLogLines.clear()
         engineLogLines.clear()
         engineLogLines.add(buildDeviceNetworkHeader())
 
