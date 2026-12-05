@@ -56,7 +56,8 @@ class ChatActivity : Activity() {
         val dot = TextView(this).apply {
             text = "●"
             textSize = 17f
-            setTextColor(if (online) Color.rgb(0, 230, 118) else Color.DKGRAY)
+            setTextColor(Color.rgb(0, 230, 118))
+            alpha = if (online) 1f else 0f
             setPadding(8, 8, 8, 8)
         }
         parent.addView(dot)
@@ -155,7 +156,7 @@ class ChatActivity : Activity() {
                     }
                 }.show()
         }
-        button(t("refresh")) { inbox() }
+        button(t("refresh")) { stopPresence(); inbox() }
         button(t("logout")) {
             task({ ChatAuthManager.logout(this) }) { auth() }
         }
