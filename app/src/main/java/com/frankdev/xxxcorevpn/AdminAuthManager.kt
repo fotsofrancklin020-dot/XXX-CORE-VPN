@@ -329,6 +329,67 @@ object AdminAuthManager {
         )
     }
 
+data class AdminChatConversation(
+    val id: String,
+    val username: String,
+    val lastMessage: String,
+    val lastMessageAt: Long
+)
+
+data class AdminChatMessage(
+    val sender: String,
+    val body: String,
+    val createdAt: Long,
+    val isAdmin: Boolean
+)
+
+    // XXX-CORE CHAT ADMIN
+
+    fun getChatInbox(context: Context): List<AdminChatConversation> {
+        val response = request("/admin/chat/inbox", "GET", null, requireToken(context))
+        val array = response.optJSONArray("conversations") ?: JSONArray()
+        return (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            AdminChatConversation(
+                id = item.optString("conversation_id"),
+                username = item.optString("username", "Utilisateur"),
+                lastMessage = item.optString("last_message"),
+                lastMessageAt = item.optLong("last_message_at")
+            )
+        }
+    }
+
+    fun getChatMessages(context: Context, conversationId: String): List<AdminChatMessage> {
+        validateId(conversationId)
+        val encoded = java.net.URLEncoder.encode(conversationId, "UTF-8")
+        val response = request(
+            "/admin/chat/messages?conversation_id=$encoded",
+            "GET",
+            null,
+            requireToken(context)
+        )
+        val array = response.optJSONArray("messages") ?: JSONArray()
+        return (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            AdminChatMessage(
+                sender = item.optString("sender_username"),
+                body = item.optString("body"),
+                createdAt = item.optLong("created_at"),
+                isAdmin = item.optString("sender_role") == "admin"
+            )
+        }
+    }
+
+    fun sendChatMessage(context: Context, conversationId: String, message: String) {
+        validateId(conversationId)
+        val cleanMessage = message.trim()
+        require(cleanMessage.isNotEmpty() && cleanMessage.length <= 4000) {
+            "Le message doit contenir entre 1 et 4000 caractères."
+        }
+        val body = JSONObject().put("conversation_id", conversationId).put("message", cleanMessage)
+        request("/admin/chat/messages", "POST", body, requireToken(context))
+    }
+
     // UUID VALIDATION
 
     private fun validateId(id: String) {
