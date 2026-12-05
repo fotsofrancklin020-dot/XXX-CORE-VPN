@@ -23,6 +23,7 @@ import java.util.Calendar
 import java.util.Locale
 
 class ExportConfigActivity : Activity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(newBase)) }
 
     private val gold = Color.rgb(255, 190, 35)
     private val cyan = Color.rgb(0, 190, 255)
