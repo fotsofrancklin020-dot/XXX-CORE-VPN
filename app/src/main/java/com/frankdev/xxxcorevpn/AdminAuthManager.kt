@@ -43,6 +43,7 @@ object AdminAuthManager {
 
     // ADMIN LOGIN
 
+    @Synchronized
     fun login(context: Context, adminSecret: String) {
         require(adminSecret.isNotBlank()) {
             "Entrez la clé administrateur."
@@ -68,7 +69,44 @@ object AdminAuthManager {
             )
         }
 
-        saveToken(context, token)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val hasPreviousCredential =
+            prefs.contains(TOKEN_CIPHER) || prefs.contains(TOKEN_IV)
+
+        // Never overwrite an earlier administrator credential: revoke its
+        // server session first, or revoke the newly issued token and abort.
+        if (hasPreviousCredential && !logout(context)) {
+            revokeIssuedToken(token)
+            throw IllegalStateException(
+                "Ancienne session administrateur non révoquée. Connexion annulée."
+            )
+        }
+
+        try {
+            saveToken(context, token)
+        } catch (storageError: Exception) {
+            revokeIssuedToken(token)
+            throw IllegalStateException(
+                "Session administrateur impossible à enregistrer de façon sécurisée.",
+                storageError
+            )
+        }
+    }
+
+    private fun revokeIssuedToken(token: String) {
+        try {
+            val response = request(
+                "/admin/logout",
+                "POST",
+                JSONObject(),
+                token
+            )
+            check(response.optString("status") == "logged_out") {
+                "Révocation de la nouvelle session administrateur non confirmée."
+            }
+        } catch (error: AdminAuthException) {
+            if (error.httpCode != 401 && error.httpCode != 403) throw error
+        }
     }
 
     // VERIFY SESSION
@@ -512,13 +550,17 @@ object AdminAuthManager {
     }
 
     private fun clearToken(context: Context) {
-        context.getSharedPreferences(
+        val cleared = context.getSharedPreferences(
             PREFS_NAME,
             Context.MODE_PRIVATE
         ).edit()
             .remove(TOKEN_CIPHER)
             .remove(TOKEN_IV)
             .commit()
+
+        check(cleared) {
+            "Impossible de confirmer la suppression du jeton administrateur."
+        }
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
