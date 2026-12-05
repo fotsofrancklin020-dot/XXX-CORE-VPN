@@ -1,6 +1,13 @@
 package com.frankdev.xxxcorevpn
 
 import android.app.AlertDialog
+import android.animation.ValueAnimator
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.animation.LinearInterpolator
+import android.widget.LinearLayout
 import android.content.Context
 import android.util.Log
 import android.view.ViewGroup
@@ -138,6 +145,11 @@ object NotificationCenter {
             setPadding(20, 12, 20, 12)
             setTextIsSelectable(true)
         }
+        val presenceDot = TextView(context).apply { text = "●"; textSize = 18f; setTextColor(Color.rgb(0, 230, 118)); alpha = 0f; setPadding(20, 8, 8, 8) }
+        val presenceText = TextView(context).apply { text = "Présence XXX-CORE Chat : vérification…"; textSize = 13f; setPadding(4, 8, 16, 8) }
+        val panel = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val presenceRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; addView(presenceDot); addView(presenceText) }
+        panel.addView(presenceRow)
         val scroll = ScrollView(context).apply {
             addView(
                 message,
@@ -148,9 +160,10 @@ object NotificationCenter {
             )
         }
 
-        AlertDialog.Builder(context)
+        panel.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val dialog = AlertDialog.Builder(context)
             .setTitle("NOTIFICATIONS · XXX-CORE VPN")
-            .setView(scroll)
+            .setView(panel)
             .setPositiveButton("FERMER", null)
             .setNeutralButton("EFFACER") { _, _ ->
                 AlertDialog.Builder(context)
@@ -165,6 +178,43 @@ object NotificationCenter {
                     .show()
             }
             .show()
+        loadChatPresence(context, dialog, presenceDot, presenceText)
+    }
+
+    private fun loadChatPresence(context: Context, dialog: AlertDialog, dot: TextView, label: TextView) {
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        var pulse: ValueAnimator? = null
+        dialog.setOnDismissListener { pulse?.cancel(); executor.shutdownNow() }
+        executor.execute {
+            try {
+                val presence = if (ChatAuthManager.hasSession(context)) ChatAuthManager.presence(context) else null
+                Handler(Looper.getMainLooper()).post {
+                    if (!dialog.isShowing) return@post
+                    if (presence == null) {
+                        dot.alpha = 0f
+                        label.text = "XXX-CORE Chat : connecte-toi pour voir les présences."
+                    } else {
+                        label.text = "XXX-CORE Chat · ${presence.onlineCount} en ligne"
+                        if (presence.onlineCount > 0) {
+                            pulse = ValueAnimator.ofFloat(0.25f, 1f).apply {
+                                duration = 1300L
+                                repeatCount = ValueAnimator.INFINITE
+                                repeatMode = ValueAnimator.REVERSE
+                                interpolator = LinearInterpolator()
+                                addUpdateListener { dot.alpha = it.animatedValue as Float }
+                                start()
+                            }
+                        } else {
+                            dot.alpha = 0f
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                Handler(Looper.getMainLooper()).post {
+                    if (dialog.isShowing) { dot.alpha = 0f; label.text = "XXX-CORE Chat : présence indisponible." }
+                }
+            }
+        }
     }
 
     private object ToastMessage {
