@@ -92,7 +92,27 @@ object ClientAuthManager {
             expiresAt > now && subscriptionExpiresAt > now
         ) { "Compte, session ou abonnement invalide." }
 
-        saveToken(context, token)
+        try {
+            saveToken(context, token)
+        } catch (storageError: Exception) {
+            // The server has issued a live session, but this device cannot
+            // persist its credential. Queue revocation so the server session
+            // is not silently orphaned and blocks the next login.
+            val pendingSaved = try {
+                savePendingLogout(context, token)
+            } catch (_: Exception) {
+                false
+            }
+            if (pendingSaved) {
+                if (!revokePendingLogout(context)) {
+                    schedulePendingLogoutRetry(context)
+                }
+            }
+            throw IllegalStateException(
+                "Session non enregistrée sur cet appareil. Recommence la connexion.",
+                storageError
+            )
+        }
 
         return ClientAuthAccount(
             username = client.getString("username"),
