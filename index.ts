@@ -149,13 +149,15 @@ async function checkIpRateLimit(
   request: Request,
   scope: string,
   maxAttempts: number,
-  windowSeconds: number
+  windowSeconds: number,
+  recordAttempt = true
 ): Promise<{ allowed: boolean; retryAfter: number }> {
   const now = Math.floor(Date.now() / 1000);
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
   const attemptKey = await sha256(`xxxcore-rate:${scope}:${ip}`);
 
-  await env.DB.prepare(
+  if (recordAttempt) {
+    await env.DB.prepare(
     `INSERT INTO client_login_attempts (
        attempt_key, attempts, window_started_at, blocked_until, updated_at
      )
@@ -190,6 +192,7 @@ async function checkIpRateLimit(
     now, now - windowSeconds, maxAttempts, now, windowSeconds,
     now
   ).run();
+  }
 
   const row = await env.DB.prepare(
     `SELECT blocked_until FROM client_login_attempts
@@ -1491,7 +1494,7 @@ if (
       url.pathname === "/admin/login"
     ) {
       try {
-        const limit = await checkIpRateLimit(env, request, "admin-login", 5, 900);
+        const limit = await checkIpRateLimit(env, request, "admin-login", 5, 900, false);
         if (!limit.allowed) {
           return json({
             error: "Trop de tentatives de connexion administrateur.",
@@ -1521,6 +1524,21 @@ if (
         typeof suppliedSecret !== "string" ||
         !constantTimeEqual(suppliedSecret, env.XXXCORE_ADMIN_SECRET)
       ) {
+        try {
+          const failedAttempt = await checkIpRateLimit(
+            env, request, "admin-login", 5, 900, true
+          );
+          if (!failedAttempt.allowed) {
+            return json({
+              error: "Trop de tentatives de connexion administrateur.",
+              retry_after: failedAttempt.retryAfter,
+            }, 429);
+          }
+        } catch (error) {
+          console.error("ADMIN_LOGIN_RATE_LIMIT_RECORD_ERROR:", error);
+          return json({ error: "Service d'authentification temporairement indisponible." }, 503);
+        }
+
         try {
           await logAdminAction(
             env,
