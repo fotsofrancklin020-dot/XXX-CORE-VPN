@@ -410,19 +410,21 @@ object ClientAuthManager {
     }
 
     private fun clearPendingLogout(context: Context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val cleared = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(PENDING_TOKEN_CIPHER)
             .remove(PENDING_TOKEN_IV)
             .commit()
+        check(cleared) { "Impossible de confirmer la suppression du jeton de révocation." }
     }
 
     private fun clearToken(context: Context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val cleared = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(TOKEN_CIPHER)
             .remove(TOKEN_IV)
             .commit()
+        check(cleared) { "Impossible de supprimer la session client locale." }
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
