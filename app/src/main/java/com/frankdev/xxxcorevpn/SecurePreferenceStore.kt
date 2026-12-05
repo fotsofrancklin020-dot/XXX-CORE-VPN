@@ -1,0 +1,119 @@
+package com.frankdev.xxxcorevpn
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * AES-GCM storage for credentials and proxy configuration.
+ * Encryption keys remain inside Android Keystore and are not included in backups.
+ */
+object SecurePreferenceStore {
+    private const val PREFS_NAME = "xxx_core_sensitive_secure"
+    private const val KEY_ALIAS = "xxx_core_sensitive_aes"
+    private const val IV_LENGTH = 12
+
+    fun putString(context: Context, key: String, value: String?) {
+        if (value == null) {
+            remove(context, key)
+            return
+        }
+
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        val payload = ByteArray(cipher.iv.size + encrypted.size)
+        System.arraycopy(cipher.iv, 0, payload, 0, cipher.iv.size)
+        System.arraycopy(encrypted, 0, payload, cipher.iv.size, encrypted.size)
+
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(key, Base64.encodeToString(payload, Base64.NO_WRAP))
+            .apply()
+    }
+
+    fun getString(context: Context, key: String, defaultValue: String? = null): String? {
+        val encoded = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(key, null) ?: return defaultValue
+
+        return try {
+            val payload = Base64.decode(encoded, Base64.NO_WRAP)
+            require(payload.size > IV_LENGTH) { "Données chiffrées invalides" }
+            val iv = payload.copyOfRange(0, IV_LENGTH)
+            val ciphertext = payload.copyOfRange(IV_LENGTH, payload.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                getOrCreateSecretKey(),
+                GCMParameterSpec(128, iv)
+            )
+            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+        } catch (_: Exception) {
+            remove(context, key)
+            defaultValue
+        }
+    }
+
+    fun remove(context: Context, key: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(key)
+            .apply()
+    }
+
+    /**
+     * Moves legacy plaintext values to encrypted storage before deleting
+     * their old SharedPreferences entries.
+     */
+    fun migrate(
+        context: Context,
+        legacyPreferences: SharedPreferences,
+        keys: Set<String>
+    ) {
+        val editor = legacyPreferences.edit()
+        var changed = false
+
+        keys.forEach { key ->
+            if (legacyPreferences.contains(key)) {
+                val value = legacyPreferences.getString(key, null)
+                if (value != null) putString(context, key, value)
+                editor.remove(key)
+                changed = true
+            }
+        }
+
+        if (changed) editor.apply()
+    }
+
+    private fun getOrCreateSecretKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore")
+        keyStore.load(null)
+
+        val existing = keyStore.getKey(KEY_ALIAS, null)
+        if (existing is SecretKey) return existing
+
+        val generator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            "AndroidKeyStore"
+        )
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true)
+            .setKeySize(256)
+            .build()
+
+        generator.init(spec)
+        return generator.generateKey()
+    }
+}
