@@ -874,11 +874,23 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val prefs = getPreferences(MODE_PRIVATE)
-        SecurePreferenceStore.migrate(
-            this,
-            prefs,
-            setOf("subscription_url", "imported_vmess_outbound", "imported_vmess_name", "udp_server", "udp_username", "udp_password", "udp_sni")
-        )
+        try {
+            SecurePreferenceStore.migrate(
+                this,
+                prefs,
+                setOf("subscription_url", "imported_vmess_outbound", "imported_vmess_name", "udp_server", "udp_username", "udp_password", "udp_sni")
+            )
+        } catch (error: Exception) {
+            // Fail closed: never start the VPN UI while sensitive legacy data
+            // could not be migrated and verified in encrypted storage.
+            Toast.makeText(
+                this,
+                "Migration sécurisée impossible. Vérifie le stockage de l'appareil puis réessaie.",
+                Toast.LENGTH_LONG
+            ).show()
+            finish()
+            return
+        }
 
         val themePrefs = getSharedPreferences(
             "xxx_core_prefs",
