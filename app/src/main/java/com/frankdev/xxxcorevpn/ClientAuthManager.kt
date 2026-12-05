@@ -352,8 +352,15 @@ object ClientAuthManager {
                 getOrCreateSecretKey(),
                 GCMParameterSpec(128, Base64.decode(ivText, Base64.NO_WRAP))
             )
-            String(cipher.doFinal(Base64.decode(encryptedText, Base64.NO_WRAP)), Charsets.UTF_8)
-                .takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+            val token = String(
+                cipher.doFinal(Base64.decode(encryptedText, Base64.NO_WRAP)),
+                Charsets.UTF_8
+            )
+            if (token.matches(Regex("[0-9a-f]{64}"))) token
+            else {
+                clearPendingLogout(context)
+                null
+            }
         } catch (_: Exception) {
             clearPendingLogout(context)
             null
