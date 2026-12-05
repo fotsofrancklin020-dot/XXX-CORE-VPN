@@ -279,6 +279,15 @@ class ExportConfigActivity : Activity() {
 
     private fun prepareExport() {
         try {
+            if (options["Password"] != true) {
+                Toast.makeText(
+                    this,
+                    "Active l'option Password et choisis un mot de passe pour protéger les identifiants contenus dans le fichier.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+
             if (
                 options["Password"] == true &&
                 passwordInput.text.isNullOrBlank()
