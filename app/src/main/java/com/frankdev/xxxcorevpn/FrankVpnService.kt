@@ -38,6 +38,7 @@ class FrankVpnService : VpnService() {
         const val ACTION_CONNECT = "com.frankdev.xxxcorevpn.CONNECT"
         const val ACTION_DISCONNECT = "com.frankdev.xxxcorevpn.DISCONNECT"
         const val EXTRA_OUTBOUND_JSON = "outbound_json"
+        const val EXTRA_CONFIG_EXPIRES_AT = "config_expires_at"
 
         const val ACTION_ENGINE_LOG =
             "com.frankdev.xxxcorevpn.ENGINE_LOG"
@@ -73,6 +74,20 @@ class FrankVpnService : VpnService() {
     @Volatile private var authCheckInProgress = false
     @Volatile private var authGeneration = 0L
     private val authExecutor = Executors.newSingleThreadExecutor()
+    private val expiryHandler = Handler(Looper.getMainLooper())
+    @Volatile private var signedConfigExpiresAt = 0L
+    private val configExpiryTask = Runnable {
+        if (signedConfigExpiresAt > 0L &&
+            System.currentTimeMillis() / 1000L >= signedConfigExpiresAt &&
+            instance != null
+        ) {
+            Log.e(TAG, "Configuration signée expirée : arrêt immédiat du tunnel")
+            stopTunnel()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            showErrorNotification("Configuration XXXCORE expirée. Importe un fichier valide.")
+            stopSelf()
+        }
+    }
 
     private val trafficThread = HandlerThread("XXXCore-Traffic").apply { start() }
     private val trafficHandler = Handler(trafficThread.looper)
@@ -128,6 +143,18 @@ class FrankVpnService : VpnService() {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
+
+                val requestedExpiry = intent.getLongExtra(EXTRA_CONFIG_EXPIRES_AT, 0L)
+                if (requestedExpiry > 0L &&
+                    System.currentTimeMillis() / 1000L >= requestedExpiry
+                ) {
+                    handleConnectionFailure(
+                        IllegalStateException("Configuration XXXCORE expirée."),
+                        startId
+                    )
+                    return START_NOT_STICKY
+                }
+                signedConfigExpiresAt = requestedExpiry
 
                 authCheckInProgress = true
                 val requestedGeneration = ++authGeneration
@@ -242,6 +269,7 @@ class FrankVpnService : VpnService() {
                 Log.i(TAG, "Étape 7 terminée : moteur démarré")
 
                 instance = engine
+                scheduleSignedConfigExpiry()
                 val activeOutbound = JSONObject(coreConfig)
                     .getJSONArray("outbounds").getJSONObject(0)
                 val protocolType = activeOutbound.optString("type", "unknown")
@@ -528,7 +556,29 @@ class FrankVpnService : VpnService() {
         }.toString()
     }
 
+    private fun scheduleSignedConfigExpiry() {
+        expiryHandler.removeCallbacks(configExpiryTask)
+        val expiry = signedConfigExpiresAt
+        if (expiry <= 0L) return
+
+        val remainingSeconds = expiry - System.currentTimeMillis() / 1000L
+        if (remainingSeconds <= 0L) {
+            expiryHandler.post(configExpiryTask)
+            return
+        }
+
+        val delayMillis = if (remainingSeconds > Long.MAX_VALUE / 1000L) {
+            Long.MAX_VALUE
+        } else {
+            remainingSeconds * 1000L
+        }
+        expiryHandler.postDelayed(configExpiryTask, delayMillis)
+    }
+
     private fun stopTunnel() {
+
+        expiryHandler.removeCallbacks(configExpiryTask)
+        signedConfigExpiresAt = 0L
 
         // Arrêt automatique de la présence à la déconnexion.
         ClientPresenceHeartbeat.stop()
