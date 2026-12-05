@@ -859,7 +859,7 @@ class MainActivity : Activity() {
         while (engineLogLines.size > 100) {
             engineLogLines.removeAt(0)
         }
-        engineLogView.text = engineLogLines.joinToString("\\n")
+        engineLogView.text = engineLogLines.joinToString("\n")
     }
 
     private fun appendEngineLog(level: Int, message: String) {
@@ -870,7 +870,7 @@ class MainActivity : Activity() {
         if (!::engineLogView.isInitialized) return
 
         val cleanedMessage = message
-            .replace(Regex("(?i)Throne\\\\s*Core"), "service VPN")
+            .replace(Regex("(?i)Throne\\s*Core"), "service VPN")
             .replace(Regex("(?i)ThroneCore"), "service VPN")
         val line = "[${currentTimeLabel()}] [NIVEAU $level] $cleanedMessage"
 
@@ -892,7 +892,7 @@ class MainActivity : Activity() {
         engineLogLines.add(buildDeviceNetworkHeader())
 
         if (::engineLogView.isInitialized) {
-            engineLogView.text = engineLogLines.joinToString("\\n")
+            engineLogView.text = engineLogLines.joinToString("\n")
         }
     }
 
