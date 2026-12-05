@@ -16,14 +16,7 @@
       "database_id": "220a228e-33f2-41e1-abbe-5187ad15c9fa"
     }
   ],
-  "previews": {
-    "d1_databases": [
-      {
-        "binding": "DB",
-        "database_id": "220a228e-33f2-41e1-abbe-5187ad15c9fa"
-      }
-    ]
-  },
+  "previews": {},
   "observability": {
     "logs": {
       "enabled": true,
