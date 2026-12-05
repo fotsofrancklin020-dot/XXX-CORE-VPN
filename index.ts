@@ -1515,6 +1515,20 @@ if (
       try {
         body = await request.json();
       } catch {
+        try {
+          const failedAttempt = await checkIpRateLimit(
+            env, request, "admin-login", 5, 900, true
+          );
+          if (!failedAttempt.allowed) {
+            return json({
+              error: "Trop de tentatives de connexion administrateur.",
+              retry_after: failedAttempt.retryAfter,
+            }, 429);
+          }
+        } catch (error) {
+          console.error("ADMIN_LOGIN_RATE_LIMIT_RECORD_ERROR:", error);
+          return json({ error: "Service d'authentification temporairement indisponible." }, 503);
+        }
         return json({ error: "Invalid JSON" }, 400);
       }
 
