@@ -172,8 +172,8 @@ class MainActivity : Activity() {
         if (!::serverCardView.isInitialized) return
 
         val prefs = getPreferences(MODE_PRIVATE)
-        val outboundText = prefs.getString("imported_vmess_outbound", null)
-        val configName = prefs.getString("imported_vmess_name", "").orEmpty()
+        val outboundText = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
+        val configName = SecurePreferenceStore.getString(this, "imported_vmess_name", "").orEmpty()
 
         if (outboundText.isNullOrBlank()) {
             serverCardView.text = "SERVEUR\nAucun serveur sélectionné\nImporte une configuration pour commencer."
@@ -246,7 +246,7 @@ class MainActivity : Activity() {
 
     private fun showTweakDialog() {
         val prefs = getPreferences(MODE_PRIVATE)
-        val raw = prefs.getString("imported_vmess_outbound", null)
+        val raw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
         if (raw.isNullOrBlank()) {
             Toast.makeText(this, "Importe d'abord une configuration.", Toast.LENGTH_SHORT).show()
             return
@@ -339,10 +339,8 @@ class MainActivity : Activity() {
                             if (sniCheck?.isChecked == true) "custom_sni" else null,
                             if (multiplexCheck?.isChecked == true) "multiplex" else null
                         )
-                        prefs.edit()
-                            .putString("imported_vmess_outbound", updated.toString())
-                            .putString("xxxcore_selected_tweaks", selected.joinToString(","))
-                            .apply()
+                        SecurePreferenceStore.putString(this, "imported_vmess_outbound", updated.toString())
+                        prefs.edit().putString("xxxcore_selected_tweaks", selected.joinToString(",")).apply()
                         refreshServerCard()
                         Toast.makeText(this, "TWEAKS enregistrés ensemble · effet à la prochaine connexion", Toast.LENGTH_LONG).show()
                     } catch (e: Exception) {
@@ -410,7 +408,7 @@ class MainActivity : Activity() {
                 .setTitle("CUSTOM SETUP · SUB VARIANT")
                 .setSingleChoiceItems(variants, selected) { dialog, which ->
                     val variant = variants[which]
-                    val importedRaw = prefs.getString("imported_vmess_outbound", null)
+                    val importedRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
                     if (importedRaw.isNullOrBlank()) {
                         dialog.dismiss()
                         showDnsModeSelection(protocol, variant)
@@ -453,7 +451,7 @@ class MainActivity : Activity() {
                                     else JSONObject().put("type", transport)
                                 )
                             }
-                            prefs.edit().putString("imported_vmess_outbound", imported.toString()).apply()
+                            SecurePreferenceStore.putString(this, "imported_vmess_outbound", imported.toString())
                             refreshServerCard()
                         }
 
@@ -468,7 +466,7 @@ class MainActivity : Activity() {
         }
 
         fun variantsFor(protocol: String): Array<String> {
-            val importedRaw = prefs.getString("imported_vmess_outbound", null)
+            val importedRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
             val importedType = try {
                 if (importedRaw.isNullOrBlank()) "" else JSONObject(importedRaw).optString("type", "").lowercase()
             } catch (_: Exception) {
@@ -876,6 +874,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val prefs = getPreferences(MODE_PRIVATE)
+        SecurePreferenceStore.migrate(
+            this,
+            prefs,
+            setOf("subscription_url", "imported_vmess_outbound", "imported_vmess_name", "udp_server", "udp_username", "udp_password", "udp_sni")
+        )
 
         val themePrefs = getSharedPreferences(
             "xxx_core_prefs",
@@ -1122,13 +1125,27 @@ class MainActivity : Activity() {
             }
         }
 
+        val logoutButton = Button(this).apply {
+            text = "DÉCONNEXION"
+            textSize = 11f
+            setTextColor(android.graphics.Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(145, 45, 65))
+                cornerRadius = 18f
+            }
+            setOnClickListener { confirmClientLogout() }
+        }
+
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             addView(menuButton, LinearLayout.LayoutParams(0, (48 * resources.displayMetrics.density).toInt(), 1f).apply {
-                marginEnd = (8 * resources.displayMetrics.density).toInt()
+                marginEnd = (6 * resources.displayMetrics.density).toInt()
             })
-            addView(returnButton, LinearLayout.LayoutParams(0, (48 * resources.displayMetrics.density).toInt(), 1f))
+            addView(returnButton, LinearLayout.LayoutParams(0, (48 * resources.displayMetrics.density).toInt(), 1f).apply {
+                marginEnd = (6 * resources.displayMetrics.density).toInt()
+            })
+            addView(logoutButton, LinearLayout.LayoutParams(0, (48 * resources.displayMetrics.density).toInt(), 1f))
         }
 
         // TITLE
@@ -1680,6 +1697,38 @@ class MainActivity : Activity() {
         refreshServerCard()
     }
 
+    private fun confirmClientLogout() {
+        AlertDialog.Builder(this)
+            .setTitle("Déconnexion du compte")
+            .setMessage("Le tunnel VPN sera arrêté et la session client sera fermée sur cet appareil.")
+            .setNegativeButton("ANNULER", null)
+            .setPositiveButton("SE DÉCONNECTER") { _, _ ->
+                vpnStartRequested = false
+                vpnEngineActive = false
+                startService(Intent(this, FrankVpnService::class.java).apply {
+                    action = FrankVpnService.ACTION_DISCONNECT
+                })
+                SecurePreferenceStore.remove(this, "imported_vmess_outbound")
+                SecurePreferenceStore.remove(this, "imported_vmess_name")
+                Thread {
+                    val revoked = ClientAuthManager.logout(applicationContext)
+                    runOnUiThread {
+                        Toast.makeText(
+                            this,
+                            if (revoked) "Session client fermée." else "Session locale effacée. Révocation distante à confirmer.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        startActivity(Intent(this, LoginActivity::class.java).apply {
+                            putExtra("show_access_selector", true)
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                        })
+                        finish()
+                    }
+                }.start()
+            }
+            .show()
+    }
+
     private fun returnToPreviousSection() {
         if (intent.getBooleanExtra("from_admin", false)) {
             finish()
@@ -1759,16 +1808,8 @@ class MainActivity : Activity() {
                                     "${config.server}:${config.port}"
                                 }
 
-                                getPreferences(MODE_PRIVATE).edit()
-                                    .putString(
-                                        "imported_vmess_outbound",
-                                        outbound.toString(2)
-                                    )
-                                    .putString(
-                                        "imported_vmess_name",
-                                        configName
-                                    )
-                                    .apply()
+                                SecurePreferenceStore.putString(this, "imported_vmess_outbound", outbound.toString(2))
+                                SecurePreferenceStore.putString(this, "imported_vmess_name", configName)
 
                                 refreshServerCard()
                                 dialog.dismiss()
@@ -1784,16 +1825,8 @@ class MainActivity : Activity() {
                                             outbound.getInt("server_port")
                                     }
 
-                                getPreferences(MODE_PRIVATE).edit()
-                                    .putString(
-                                        "imported_vmess_outbound",
-                                        outbound.toString(2)
-                                    )
-                                    .putString(
-                                        "imported_vmess_name",
-                                        configName
-                                    )
-                                    .apply()
+                                SecurePreferenceStore.putString(this, "imported_vmess_outbound", outbound.toString(2))
+                                SecurePreferenceStore.putString(this, "imported_vmess_name", configName)
 
                                 refreshServerCard()
                                 dialog.dismiss()
@@ -1950,20 +1983,11 @@ class MainActivity : Activity() {
         val prefs = getPreferences(MODE_PRIVATE)
         val editor = prefs.edit()
 
-        editor.putString(
-            "subscription_url",
-            payload.optString("subscription_url", "")
-        )
+        SecurePreferenceStore.putString(this, "subscription_url", payload.optString("subscription_url", ""))
 
-        editor.putString(
-            "imported_vmess_outbound",
-            payload.optString("imported_vmess_outbound", "")
-        )
+        SecurePreferenceStore.putString(this, "imported_vmess_outbound", payload.optString("imported_vmess_outbound", ""))
 
-        editor.putString(
-            "imported_vmess_name",
-            payload.optString("imported_vmess_name", "")
-        )
+        SecurePreferenceStore.putString(this, "imported_vmess_name", payload.optString("imported_vmess_name", ""))
 
         editor.putString(
             "expiry_date",
@@ -1978,22 +2002,10 @@ class MainActivity : Activity() {
         }
 
         if (payload.has("udp_server")) {
-            editor.putString(
-                "udp_server",
-                payload.optString("udp_server")
-            )
-            editor.putString(
-                "udp_username",
-                payload.optString("udp_username")
-            )
-            editor.putString(
-                "udp_password",
-                payload.optString("udp_password")
-            )
-            editor.putString(
-                "udp_sni",
-                payload.optString("udp_sni")
-            )
+            SecurePreferenceStore.putString(this, "udp_server", payload.optString("udp_server"))
+            SecurePreferenceStore.putString(this, "udp_username", payload.optString("udp_username"))
+            SecurePreferenceStore.putString(this, "udp_password", payload.optString("udp_password"))
+            SecurePreferenceStore.putString(this, "udp_sni", payload.optString("udp_sni"))
         }
 
         editor.apply()
