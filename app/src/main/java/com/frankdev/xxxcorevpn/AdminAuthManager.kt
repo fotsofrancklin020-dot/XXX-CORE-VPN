@@ -476,7 +476,10 @@ object AdminAuthManager {
                     cipher.iv, Base64.NO_WRAP
                 )
             )
-            .apply()
+            .commit()
+            .also { committed ->
+                check(committed) { "Impossible d'enregistrer la session administrateur de façon sécurisée." }
+            }
     }
 
     private fun loadToken(context: Context): String? {
@@ -485,40 +488,27 @@ object AdminAuthManager {
             Context.MODE_PRIVATE
         )
 
-        val encryptedText =
-            prefs.getString(TOKEN_CIPHER, null) ?: return null
+        val encryptedText = prefs.getString(TOKEN_CIPHER, null)
+        val ivText = prefs.getString(TOKEN_IV, null)
+        if (encryptedText == null && ivText == null) return null
 
-        val ivText =
-            prefs.getString(TOKEN_IV, null) ?: return null
-
-        return try {
-            val encrypted = Base64.decode(
-                encryptedText, Base64.NO_WRAP
-            )
-
-            val iv = Base64.decode(
-                ivText, Base64.NO_WRAP
-            )
-
-            val cipher = Cipher.getInstance(
-                "AES/GCM/NoPadding"
-            )
-
-            cipher.init(
-                Cipher.DECRYPT_MODE,
-                getOrCreateSecretKey(),
-                GCMParameterSpec(128, iv)
-            )
-
-            String(
-                cipher.doFinal(encrypted),
-                Charsets.UTF_8
-            )
-
-        } catch (_: Exception) {
-            clearToken(context)
-            null
+        require(!encryptedText.isNullOrBlank() && !ivText.isNullOrBlank()) {
+            "Jeton administrateur incomplet : conservation pour diagnostic sécurisé."
         }
+
+        val encrypted = Base64.decode(encryptedText, Base64.NO_WRAP)
+        val iv = Base64.decode(ivText, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            getOrCreateSecretKey(),
+            GCMParameterSpec(128, iv)
+        )
+        val token = String(cipher.doFinal(encrypted), Charsets.UTF_8)
+        require(token.matches(Regex("[a-f0-9]{64}"))) {
+            "Jeton administrateur illisible : conservation pour diagnostic sécurisé."
+        }
+        return token
     }
 
     private fun clearToken(context: Context) {
@@ -528,7 +518,7 @@ object AdminAuthManager {
         ).edit()
             .remove(TOKEN_CIPHER)
             .remove(TOKEN_IV)
-            .apply()
+            .commit()
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
