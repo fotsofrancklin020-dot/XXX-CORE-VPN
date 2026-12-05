@@ -927,7 +927,7 @@
             const pill = document.createElement("span");
 
             username.textContent = client.username || "—";
-            accessMode.textContent = client.access_mode || "UNPAID";
+            accessMode.textContent = client.access_mode || "FREE";
             accessMode.className = "status" + (client.access_mode === "PAID" ? "" : " off");
 
             pill.className = "status" + (
