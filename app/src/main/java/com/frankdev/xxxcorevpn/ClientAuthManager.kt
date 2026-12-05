@@ -59,23 +59,33 @@ object ClientAuthManager {
         }
 
         val response = request("/client/login", body, null)
-
         val token = response.optString("token")
-        val tokenType = response.optString("token_type")
-
-        if (tokenType != "Bearer" ||
+        if (response.optString("status") != "authenticated" ||
+            response.optString("role") != "client" ||
+            response.optString("token_type") != "Bearer" ||
             !token.matches(Regex("[0-9a-f]{64}"))
         ) {
             throw IllegalStateException("Réponse d'authentification invalide.")
         }
 
+        val client = response.optJSONObject("client")
+            ?: throw IllegalStateException("Réponse client incomplète.")
+        val subscription = response.optJSONObject("subscription")
+            ?: throw IllegalStateException("Abonnement client absent.")
+        val expiresAt = response.optLong("expires_at", 0L)
+        val subscriptionExpiresAt = subscription.optLong("expires_at", 0L)
+        val now = System.currentTimeMillis() / 1000L
+        require(client.optString("username").isNotBlank() &&
+            subscription.optString("plan_name").isNotBlank() &&
+            expiresAt > now && subscriptionExpiresAt > now
+        ) { "Compte, session ou abonnement invalide." }
 
         saveToken(context, token)
 
         return ClientAuthAccount(
             username = client.getString("username"),
             planName = subscription.getString("plan_name"),
-            subscriptionExpiresAt = subscription.optLong("expires_at"),
+            subscriptionExpiresAt = subscriptionExpiresAt,
             quotaBytes = subscription.optLong("quota_bytes"),
             sessionExpiresAt = expiresAt
         )
