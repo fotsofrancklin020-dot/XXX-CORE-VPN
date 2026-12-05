@@ -12,6 +12,8 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
+import java.util.concurrent.Executors
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -68,6 +70,8 @@ class FrankVpnService : VpnService() {
     private var connection: ParcelFileDescriptor? = null
     private var instance: Instance? = null
     private var starting = false
+    @Volatile private var authCheckInProgress = false
+    private val authExecutor = Executors.newSingleThreadExecutor()
 
     private val trafficThread = HandlerThread("XXXCore-Traffic").apply { start() }
     private val trafficHandler = Handler(trafficThread.looper)
@@ -110,36 +114,40 @@ class FrankVpnService : VpnService() {
 
                 Log.i(TAG, "Demande de connexion reçue")
 
-                if (instance != null || starting) {
-                    Log.w(TAG, "Connexion déjà active ou démarrage en cours")
+                if (instance != null || starting || authCheckInProgress) {
+                    Log.w(TAG, "Connexion déjà active, vérification ou démarrage en cours")
                     return START_NOT_STICKY
                 }
 
-                val outboundJson =
-                    intent.getStringExtra(EXTRA_OUTBOUND_JSON)
-
+                val outboundJson = intent.getStringExtra(EXTRA_OUTBOUND_JSON)
                 if (outboundJson.isNullOrBlank()) {
                     Log.e(TAG, "Configuration outbound absente")
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
 
-                try {
-                    showForegroundNotification("Préparation du moteur VPN...")
-                    startTunnel(outboundJson)
-
-                } catch (e: Throwable) {
-
-                    Log.e(TAG, "ÉCHEC DU DÉMARRAGE VPN", e)
-
-                    stopTunnel()
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-
-                    showErrorNotification(
-                        e.message ?: e.javaClass.simpleName
-                    )
-
-                    stopSelf(startId)
+                authCheckInProgress = true
+                showForegroundNotification("Vérification du compte client...")
+                authExecutor.execute {
+                    try {
+                        val account = ClientAuthManager.verifySession(applicationContext)
+                        if (account == null) throw ClientAuthException(401, "Compte client non connecté.")
+                        Handler(Looper.getMainLooper()).post {
+                            authCheckInProgress = false
+                            if (instance != null || starting) return@post
+                            try {
+                                Log.i(TAG, "Session client validée : " + account.username)
+                                startTunnel(outboundJson)
+                            } catch (error: Throwable) {
+                                handleConnectionFailure(error, startId)
+                            }
+                        }
+                    } catch (error: Throwable) {
+                        Handler(Looper.getMainLooper()).post {
+                            authCheckInProgress = false
+                            handleConnectionFailure(error, startId)
+                        }
+                    }
                 }
             }
         }
@@ -147,6 +155,13 @@ class FrankVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
+    private fun handleConnectionFailure(error: Throwable, startId: Int) {
+        Log.e(TAG, "Connexion refusée ou impossible", error)
+        stopTunnel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        showErrorNotification(error.message ?: error.javaClass.simpleName)
+        stopSelf(startId)
+    }
     private fun startTunnel(outboundJson: String) {
 
         if (starting || instance != null) return
@@ -228,7 +243,15 @@ class FrankVpnService : VpnService() {
                 startTrafficMonitoring(engine)
 
                 // Démarrage automatique de la présence client.
-                ClientPresenceHeartbeat.start(this)
+                ClientPresenceHeartbeat.start(this) {
+                    Handler(Looper.getMainLooper()).post {
+                        Log.e(TAG, "Session client révoquée : arrêt immédiat du tunnel")
+                        stopTunnel()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        showErrorNotification("Session expirée ou révoquée. Reconnecte-toi.")
+                        stopSelf()
+                    }
+                }
 
                 showForegroundNotification("Moteur VPN démarré")
 
@@ -730,6 +753,7 @@ class FrankVpnService : VpnService() {
     override fun onDestroy() {
         Log.i(TAG, "Service VPN détruit")
         stopTunnel()
+        authExecutor.shutdownNow()
         trafficThread.quitSafely()
         super.onDestroy()
     }
