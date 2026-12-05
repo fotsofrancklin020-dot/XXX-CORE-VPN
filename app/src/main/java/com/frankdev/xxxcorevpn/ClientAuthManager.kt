@@ -103,32 +103,37 @@ object ClientAuthManager {
             throw error
         }
 
-        require(response.optString("status") == "authenticated" &&
-            response.optString("role") == "client") {
-            "Session client non authentifiée."
-        }
-        val client = response.optJSONObject("client")
-            ?: throw IllegalStateException("Réponse client incomplète.")
-        val subscription = response.optJSONObject("subscription")
-            ?: throw IllegalStateException("Abonnement client absent.")
-        val session = response.optJSONObject("session")
-            ?: throw IllegalStateException("Session serveur absente.")
-        val expiresAt = session.optLong("expires_at", 0L)
-        val subscriptionExpiresAt = subscription.optLong("expires_at", 0L)
-        val now = System.currentTimeMillis() / 1000L
-        require(client.optString("username").isNotBlank() &&
-            subscription.optString("plan_name").isNotBlank() &&
-            expiresAt > now && subscriptionExpiresAt > now) {
-            "Compte, session ou abonnement invalide."
-        }
+        try {
+            require(response.optString("status") == "authenticated" &&
+                response.optString("role") == "client") {
+                "Session client non authentifiée."
+            }
+            val client = response.optJSONObject("client")
+                ?: throw IllegalStateException("Réponse client incomplète.")
+            val subscription = response.optJSONObject("subscription")
+                ?: throw IllegalStateException("Abonnement client absent.")
+            val session = response.optJSONObject("session")
+                ?: throw IllegalStateException("Session serveur absente.")
+            val expiresAt = session.optLong("expires_at", 0L)
+            val subscriptionExpiresAt = subscription.optLong("expires_at", 0L)
+            val now = System.currentTimeMillis() / 1000L
+            require(client.optString("username").isNotBlank() &&
+                subscription.optString("plan_name").isNotBlank() &&
+                expiresAt > now && subscriptionExpiresAt > now) {
+                "Compte, session ou abonnement invalide."
+            }
 
-        return ClientAuthAccount(
-            username = client.getString("username"),
-            planName = subscription.getString("plan_name"),
-            subscriptionExpiresAt = subscriptionExpiresAt,
-            quotaBytes = subscription.optLong("quota_bytes"),
-            sessionExpiresAt = expiresAt
-        )
+            return ClientAuthAccount(
+                username = client.getString("username"),
+                planName = subscription.getString("plan_name"),
+                subscriptionExpiresAt = subscriptionExpiresAt,
+                quotaBytes = subscription.optLong("quota_bytes"),
+                sessionExpiresAt = expiresAt
+            )
+        } catch (error: Exception) {
+            clearToken(context)
+            throw ClientAuthException(403, "Réponse de session invalide ou accès refusé.")
+        }
     }
 
     fun hasStoredToken(context: Context): Boolean {
