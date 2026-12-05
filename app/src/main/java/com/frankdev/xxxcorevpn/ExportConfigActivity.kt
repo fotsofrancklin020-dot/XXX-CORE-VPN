@@ -296,17 +296,6 @@ class ExportConfigActivity : Activity() {
                 return
             }
 
-            if (options["Export Custom Server"] == true &&
-                options["Password"] != true
-            ) {
-                Toast.makeText(
-                    this,
-                    "Active l'option Password pour chiffrer le fichier contenant les identifiants UDP.",
-                    Toast.LENGTH_LONG
-                ).show()
-                return
-            }
-
             if (
                 options["Expire Date"] == true &&
                 expiryDate.isBlank()
