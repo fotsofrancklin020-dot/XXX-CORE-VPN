@@ -11,6 +11,7 @@ import android.widget.TextView
 import java.util.concurrent.Executors
 
 class ChatActivity : Activity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(newBase)) }
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var root: LinearLayout
     private var conversationId: String? = null
