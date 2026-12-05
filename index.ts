@@ -321,7 +321,7 @@ if (
   url.pathname === "/client/register"
 ) {
   try {
-    const limit = await checkIpRateLimit(env, request, "client-register", 5, 3600);
+    const limit = await checkIpRateLimit(env, request, "client-register", 6, 3600);
     if (!limit.allowed) {
       return json({
         error: "Trop de demandes d'inscription depuis cette connexion.",
