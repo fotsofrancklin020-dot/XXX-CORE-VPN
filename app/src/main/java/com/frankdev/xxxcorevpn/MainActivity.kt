@@ -1708,8 +1708,15 @@ class MainActivity : Activity() {
                 startService(Intent(this, FrankVpnService::class.java).apply {
                     action = FrankVpnService.ACTION_DISCONNECT
                 })
-                SecurePreferenceStore.remove(this, "imported_vmess_outbound")
-                SecurePreferenceStore.remove(this, "imported_vmess_name")
+                listOf(
+                    "subscription_url",
+                    "imported_vmess_outbound",
+                    "imported_vmess_name",
+                    "udp_server",
+                    "udp_username",
+                    "udp_password",
+                    "udp_sni"
+                ).forEach { SecurePreferenceStore.remove(this, it) }
                 Thread {
                     val revoked = ClientAuthManager.logout(applicationContext)
                     runOnUiThread {
@@ -2116,7 +2123,8 @@ class MainActivity : Activity() {
 
         val prefs = getPreferences(MODE_PRIVATE)
 
-        val outboundJson = prefs.getString(
+        val outboundJson = SecurePreferenceStore.getString(
+            this,
             "imported_vmess_outbound",
             null
         )
