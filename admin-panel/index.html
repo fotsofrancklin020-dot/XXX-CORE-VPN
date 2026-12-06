@@ -569,17 +569,25 @@
             </div>
 
             <div class="field">
-              <label for="quotaBytes">
-                Quota en octets (0 = illimité)
-              </label>
-              <input
-                id="quotaBytes"
-                type="number"
-                required
-                min="0"
-                step="1"
-                value="0"
-              >
+              <label for="quotaAmount">Quota (0 = illimité)</label>
+              <div style="display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:10px">
+                <input
+                  id="quotaAmount"
+                  type="number"
+                  required
+                  min="0"
+                  step="any"
+                  value="0"
+                  inputmode="decimal"
+                  placeholder="Volume"
+                >
+                <select id="quotaUnit" aria-label="Unité du quota">
+                  <option value="MB">Mo</option>
+                  <option value="GB" selected>Go</option>
+                  <option value="TB">To</option>
+                </select>
+              </div>
+              <small>Saisis le volume en Mo, Go ou To. La conversion en octets est automatique.</small>
             </div>
 
             <button id="saveSubscriptionBtn" type="submit">
@@ -654,6 +662,7 @@
           <thead>
             <tr>
               <th>Utilisateur</th>
+              <th>Access Mode</th>
               <th>État</th>
               <th>Présence VPN</th>
               <th>Création</th>
@@ -663,7 +672,7 @@
 
           <tbody id="clientsBody">
             <tr>
-              <td colspan="5" class="empty">Chargement…</td>
+              <td colspan="6" class="empty">Chargement…</td>
             </tr>
           </tbody>
         </table>
@@ -672,6 +681,22 @@
       </section>
 
     </section>
+
+
+      <!-- FREE VPN SESSIONS - INDEPENDENT FROM SUBSCRIPTIONS -->
+      <section class="panel" style="margin-top:20px">
+        <div class="toolbar">
+          <h2>FREE VPN sessions</h2>
+          <button id="refreshFreeSessionsBtn" class="secondary" type="button">Refresh FREE sessions</button>
+        </div>
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th>Profile</th><th>Username</th><th>Server</th><th>Access Mode</th><th>Protocol</th><th>Status</th><th>Last Event</th></tr></thead>
+            <tbody id="freeSessionsBody"><tr><td colspan="7" class="empty">Loading FREE sessions…</td></tr></tbody>
+          </table>
+        </div>
+        <div id="freeSessionsMessage" class="notice" role="status"></div>
+      </section>
 
     <!-- PIED DE PAGE -->
 
@@ -762,7 +787,7 @@
         return "0 B";
       }
 
-      const units = ["B", "KB", "MB", "GB", "TB"];
+      const units = ["B", "Ko", "Mo", "Go", "To"];
       const index = Math.min(
         Math.floor(Math.log(value) / Math.log(1024)),
         units.length - 1
@@ -821,6 +846,7 @@
 
       loadDashboard();
       loadRegistrationRequests();
+      loadFreeVpnSessions();
     }
 
     // CONNEXION ADMINISTRATEUR
@@ -864,7 +890,7 @@
     async function loadDashboard() {
       $("dashboardMessage").textContent = "";
       $("clientsBody").innerHTML =
-        '<tr><td colspan="5" class="empty">Chargement…</td></tr>';
+        '<tr><td colspan="6" class="empty">Chargement…</td></tr>';
 
       try {
         const [clientsData, onlineData] = await Promise.all([
@@ -892,7 +918,7 @@
 
         if (!clients.length) {
           $("clientsBody").innerHTML =
-            '<tr><td colspan="5" class="empty">Aucun client enregistré.</td></tr>';
+            '<tr><td colspan="6" class="empty">Aucun client enregistré.</td></tr>';
 
           return;
         }
@@ -901,6 +927,7 @@
           ...clients.map(client => {
             const tr = document.createElement("tr");
             const username = document.createElement("td");
+            const accessMode = document.createElement("td");
             const state = document.createElement("td");
             const presenceCell = document.createElement("td");
             const created = document.createElement("td");
@@ -908,6 +935,8 @@
             const pill = document.createElement("span");
 
             username.textContent = client.username || "—";
+            accessMode.textContent = client.access_mode || "FREE";
+            accessMode.className = "status" + (client.access_mode === "PAID" ? "" : " off");
 
             pill.className = "status" + (
               client.active ? "" : " off"
@@ -966,6 +995,7 @@
 
             tr.append(
               username,
+              accessMode,
               state,
               presenceCell,
               created,
@@ -978,11 +1008,55 @@
 
       } catch (error) {
         $("clientsBody").innerHTML =
-          '<tr><td colspan="5" class="empty">Impossible de charger les clients.</td></tr>';
+          '<tr><td colspan="6" class="empty">Impossible de charger les clients.</td></tr>';
 
         $("dashboardMessage").textContent = error.message;
       }
     }
+
+
+    // FREE VPN sessions - isolated from paid accounts and subscriptions.
+    async function loadFreeVpnSessions() {
+      const body = $("freeSessionsBody");
+      const message = $("freeSessionsMessage");
+      if (!body || !message) return;
+      body.replaceChildren();
+      message.textContent = "";
+      try {
+        const result = await api("/admin/free-vpn-sessions");
+        const sessions = Array.isArray(result.sessions) ? result.sessions : [];
+        if (!sessions.length) {
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.colSpan = 7; cell.className = "empty";
+          cell.textContent = "No FREE VPN sessions recorded.";
+          row.append(cell); body.append(row); return;
+        }
+        for (const session of sessions) {
+          const row = document.createElement("tr");
+          for (const value of [session.profile_name || "—", session.username || "—", session.server_address || "—", "FREE", session.protocol || "—"]) {
+            const cell = document.createElement("td");
+            cell.textContent = String(value); row.append(cell);
+          }
+          const statusCell = document.createElement("td");
+          const badge = document.createElement("span");
+          const state = session.presence_status || "offline";
+          badge.className = "status" + (state === "active" ? "" : " off");
+          badge.textContent = state.toUpperCase();
+          statusCell.append(badge); row.append(statusCell);
+          const dateCell = document.createElement("td");
+          dateCell.textContent = formatDate(session.last_seen_at);
+          row.append(dateCell); body.append(row);
+        }
+      } catch (error) {
+        const row = document.createElement("tr");
+        const cell = document.createElement("td");
+        cell.colSpan = 7; cell.className = "empty";
+        cell.textContent = "Unable to load FREE sessions. Apply migration 0003 if it is not installed.";
+        row.append(cell); body.append(row); message.textContent = error.message;
+      }
+    }
+    $("refreshFreeSessionsBtn").addEventListener("click", loadFreeVpnSessions);
 
     // DEMANDES D'INSCRIPTION
 
@@ -1362,7 +1436,8 @@
       $("subscriptionMessage").classList.remove("success");
 
       const durationDays = Number($("durationDays").value);
-      const quotaBytes = Number($("quotaBytes").value);
+      const quotaAmount = Number($("quotaAmount").value);
+      const quotaUnit = $("quotaUnit").value;
 
       try {
         if (
@@ -1375,13 +1450,25 @@
           );
         }
 
-        if (
-          !Number.isSafeInteger(quotaBytes) ||
-          quotaBytes < 0
-        ) {
-          throw new Error(
-            "Le quota doit être un nombre entier positif ou égal à zéro."
-          );
+        if (!Number.isFinite(quotaAmount) || quotaAmount < 0) {
+          throw new Error("Le quota doit être un volume positif ou égal à zéro.");
+        }
+
+        const quotaMultipliers = {
+          MB: 1024 ** 2,
+          GB: 1024 ** 3,
+          TB: 1024 ** 4
+        };
+        const quotaMultiplier = quotaMultipliers[quotaUnit];
+        if (!quotaMultiplier) {
+          throw new Error("Unité de quota invalide.");
+        }
+        const quotaBytes = quotaAmount === 0
+          ? 0
+          : Math.round(quotaAmount * quotaMultiplier);
+
+        if (!Number.isSafeInteger(quotaBytes) || quotaBytes < 0) {
+          throw new Error("Le quota saisi est trop élevé ou invalide.");
         }
 
         const result = await api(
@@ -1499,6 +1586,7 @@
     $("refreshBtn").addEventListener("click", () => {
       loadDashboard();
       loadRegistrationRequests();
+      loadFreeVpnSessions();
     });
 
     $("refreshRequestsBtn").addEventListener(

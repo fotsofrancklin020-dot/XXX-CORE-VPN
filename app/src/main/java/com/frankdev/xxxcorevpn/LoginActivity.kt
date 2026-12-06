@@ -23,6 +23,7 @@ import android.animation.ObjectAnimator
 import java.util.concurrent.Executors
 
 class LoginActivity : Activity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(newBase)) }
 
     private val executor = Executors.newSingleThreadExecutor()
     private val bootHandler = Handler(Looper.getMainLooper())
@@ -361,7 +362,7 @@ class LoginActivity : Activity() {
                 getSharedPreferences("xxx_core_access", MODE_PRIVATE)
                     .edit()
                     .putBoolean("free_mode", true)
-                    .apply()
+                    .commit()
                 openMainActivity()
             }
         }
@@ -490,6 +491,8 @@ class LoginActivity : Activity() {
                     username,
                     password
                 )
+                getSharedPreferences("xxx_core_access", MODE_PRIVATE).edit()
+                    .putBoolean("free_mode", false).apply()
 
                 runOnUiThread {
                     openMainActivity()
@@ -560,36 +563,62 @@ class LoginActivity : Activity() {
 
         executor.execute {
             try {
-                if (AdminAuthManager.hasStoredToken(this)) {
-                    val adminValid = AdminAuthManager.verifySession(
-                        applicationContext
-                    )
-
-                    if (adminValid) {
+                val freeMode = getSharedPreferences("xxx_core_access", MODE_PRIVATE).getBoolean("free_mode", false)
+                // A pending PAID logout must not block an independently selected FREE profile.
+                if (!ClientAuthManager.retryPendingLogout(applicationContext)) {
+                    if (freeMode) {
+                        runOnUiThread { if (!isFinishing && !isDestroyed) openMainActivity() }
+                    } else {
                         runOnUiThread {
-                            openAdminActivity()
+                            if (!isFinishing && !isDestroyed) statusText.text =
+                                "Déconnexion précédente en attente de révocation. Vérifie ta connexion Internet puis réessaie."
                         }
-                        return@execute
                     }
+                    return@execute
                 }
 
-                if (ClientAuthManager.hasStoredToken(this)) {
-                    val account = ClientAuthManager.verifySession(
-                        applicationContext
-                    )
-
-                    if (account != null) {
-                        runOnUiThread {
-                            openMainActivity()
-                        }
-                        return@execute
+                // A damaged admin credential must not block client or free access.
+                val adminValid = try {
+                    if (AdminAuthManager.hasStoredToken(applicationContext)) {
+                        AdminAuthManager.verifySession(applicationContext)
+                    } else {
+                        false
                     }
+                } catch (adminError: Exception) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            statusText.text = "Session administrateur indisponible. Les autres accès restent disponibles."
+                        }
+                    }
+                    false
                 }
 
-                val freeMode = getSharedPreferences(
-                    "xxx_core_access",
-                    MODE_PRIVATE
-                ).getBoolean("free_mode", false)
+                if (adminValid) {
+                    runOnUiThread { openAdminActivity() }
+                    return@execute
+                }
+
+                // A paid-session/network failure must never block a previously
+                // selected FREE profile. Paid access still requires server verification.
+                val clientAccount = try {
+                    if (ClientAuthManager.hasStoredToken(applicationContext)) {
+                        ClientAuthManager.verifySession(applicationContext)
+                    } else {
+                        null
+                    }
+                } catch (clientError: Exception) {
+                    if (!freeMode) throw clientError
+                    null
+                }
+
+                if (clientAccount != null) {
+                    getSharedPreferences("xxx_core_access", MODE_PRIVATE).edit()
+                        .putBoolean("free_mode", false).apply()
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) openMainActivity()
+                    }
+                    return@execute
+                }
 
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {

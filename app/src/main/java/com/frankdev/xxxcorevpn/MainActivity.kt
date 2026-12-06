@@ -16,6 +16,8 @@ import android.content.pm.PackageManager
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Build
 import android.text.InputType
 import android.view.Gravity
@@ -38,6 +40,7 @@ import java.util.Locale
 import org.json.JSONObject
 
 class MainActivity : Activity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(AppLanguage.wrap(newBase)) }
 
     private val vpnRequestCode = 1001
     private val configRequestCode = 1002
@@ -54,6 +57,10 @@ class MainActivity : Activity() {
     // JOURNAUX THRONECORE
     private lateinit var engineLogView: TextView
     private val engineLogLines = mutableListOf<String>()
+    private val pendingEngineLogLines = mutableListOf<String>()
+    private val logFlushHandler = Handler(Looper.getMainLooper())
+    private var logFlushScheduled = false
+    private var lastConnectionButtonVisualState = -1
     private var engineLogReceiverRegistered = false
 
     private lateinit var uploadTrafficView: TextView
@@ -172,8 +179,8 @@ class MainActivity : Activity() {
         if (!::serverCardView.isInitialized) return
 
         val prefs = getPreferences(MODE_PRIVATE)
-        val outboundText = prefs.getString("imported_vmess_outbound", null)
-        val configName = prefs.getString("imported_vmess_name", "").orEmpty()
+        val outboundText = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
+        val configName = SecurePreferenceStore.getString(this, "imported_vmess_name", "").orEmpty()
 
         if (outboundText.isNullOrBlank()) {
             serverCardView.text = "SERVEUR\nAucun serveur sélectionné\nImporte une configuration pour commencer."
@@ -220,9 +227,17 @@ class MainActivity : Activity() {
         val button = vpnButton ?: return
         val realTraffic = vpnEngineActive && vpnTrafficDetected
         val canStop = vpnEngineActive || vpnStartRequested
-        button.text = when {
-            realTraffic -> "CONNECTED"
-            canStop -> "RECONNECTION"
+        val visualState = when {
+            realTraffic -> 2
+            canStop -> 1
+            else -> 0
+        }
+        if (visualState == lastConnectionButtonVisualState) return
+        lastConnectionButtonVisualState = visualState
+
+        button.text = when (visualState) {
+            2 -> "CONNECTED"
+            1 -> "RECONNECTION"
             else -> "CONNECTION"
         }
         button.contentDescription = if (canStop) {
@@ -233,9 +248,9 @@ class MainActivity : Activity() {
         button.background = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.OVAL
             setColor(
-                when {
-                    realTraffic -> android.graphics.Color.rgb(15, 145, 105)
-                    canStop -> android.graphics.Color.rgb(145, 75, 175)
+                when (visualState) {
+                    2 -> android.graphics.Color.rgb(15, 145, 105)
+                    1 -> android.graphics.Color.rgb(145, 75, 175)
                     else -> android.graphics.Color.rgb(0, 115, 190)
                 }
             )
@@ -246,7 +261,7 @@ class MainActivity : Activity() {
 
     private fun showTweakDialog() {
         val prefs = getPreferences(MODE_PRIVATE)
-        val raw = prefs.getString("imported_vmess_outbound", null)
+        val raw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
         if (raw.isNullOrBlank()) {
             Toast.makeText(this, "Importe d'abord une configuration.", Toast.LENGTH_SHORT).show()
             return
@@ -339,10 +354,8 @@ class MainActivity : Activity() {
                             if (sniCheck?.isChecked == true) "custom_sni" else null,
                             if (multiplexCheck?.isChecked == true) "multiplex" else null
                         )
-                        prefs.edit()
-                            .putString("imported_vmess_outbound", updated.toString())
-                            .putString("xxxcore_selected_tweaks", selected.joinToString(","))
-                            .apply()
+                        SecurePreferenceStore.putString(this, "imported_vmess_outbound", updated.toString())
+                        prefs.edit().putString("xxxcore_selected_tweaks", selected.joinToString(",")).apply()
                         refreshServerCard()
                         Toast.makeText(this, "TWEAKS enregistrés ensemble · effet à la prochaine connexion", Toast.LENGTH_LONG).show()
                     } catch (e: Exception) {
@@ -410,7 +423,7 @@ class MainActivity : Activity() {
                 .setTitle("CUSTOM SETUP · SUB VARIANT")
                 .setSingleChoiceItems(variants, selected) { dialog, which ->
                     val variant = variants[which]
-                    val importedRaw = prefs.getString("imported_vmess_outbound", null)
+                    val importedRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
                     if (importedRaw.isNullOrBlank()) {
                         dialog.dismiss()
                         showDnsModeSelection(protocol, variant)
@@ -453,7 +466,7 @@ class MainActivity : Activity() {
                                     else JSONObject().put("type", transport)
                                 )
                             }
-                            prefs.edit().putString("imported_vmess_outbound", imported.toString()).apply()
+                            SecurePreferenceStore.putString(this, "imported_vmess_outbound", imported.toString())
                             refreshServerCard()
                         }
 
@@ -468,7 +481,7 @@ class MainActivity : Activity() {
         }
 
         fun variantsFor(protocol: String): Array<String> {
-            val importedRaw = prefs.getString("imported_vmess_outbound", null)
+            val importedRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
             val importedType = try {
                 if (importedRaw.isNullOrBlank()) "" else JSONObject(importedRaw).optString("type", "").lowercase()
             } catch (_: Exception) {
@@ -829,37 +842,57 @@ class MainActivity : Activity() {
         if (requestCode == 1101) refreshDeviceLogHeader()
     }
 
-    // AJOUTER UN JOURNAL
+    // Regroupe les événements rapprochés pour éviter de reconstruire le journal
+    // complet à chaque ligne émise par le moteur.
+    private val engineLogFlushTask = Runnable {
+        logFlushScheduled = false
+        if (!::engineLogView.isInitialized) {
+            pendingEngineLogLines.clear()
+            return@Runnable
+        }
+        if (pendingEngineLogLines.isEmpty()) return@Runnable
+
+        if (engineLogLines.isEmpty()) engineLogLines.add(buildDeviceNetworkHeader())
+        engineLogLines.addAll(pendingEngineLogLines)
+        pendingEngineLogLines.clear()
+
+        while (engineLogLines.size > 100) {
+            engineLogLines.removeAt(0)
+        }
+        engineLogView.text = engineLogLines.joinToString("\n")
+    }
+
     private fun appendEngineLog(level: Int, message: String) {
-        runOnUiThread {
-            if (!::engineLogView.isInitialized) {
-                return@runOnUiThread
-            }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread { appendEngineLog(level, message) }
+            return
+        }
+        if (!::engineLogView.isInitialized) return
 
-            val cleanedMessage = message
-                .replace(Regex("(?i)Throne\\s*Core"), "service VPN")
-                .replace(Regex("(?i)ThroneCore"), "service VPN")
-            val line = "[${currentTimeLabel()}] [NIVEAU $level] $cleanedMessage"
+        val cleanedMessage = message
+            .replace(Regex("(?i)Throne\\s*Core"), "service VPN")
+            .replace(Regex("(?i)ThroneCore"), "service VPN")
+        val line = "[${currentTimeLabel()}] [NIVEAU $level] $cleanedMessage"
 
-            if (engineLogLines.isEmpty()) engineLogLines.add(buildDeviceNetworkHeader())
-            engineLogLines.add(line)
+        if (pendingEngineLogLines.size >= 300) pendingEngineLogLines.removeAt(0)
+        pendingEngineLogLines.add(line)
 
-            while (engineLogLines.size > 100) {
-                engineLogLines.removeAt(0)
-            }
-
-            engineLogView.text =
-                engineLogLines.joinToString("\n")
+        if (!logFlushScheduled) {
+            logFlushScheduled = true
+            logFlushHandler.postDelayed(engineLogFlushTask, 250L)
         }
     }
 
     // EFFACER LES JOURNAUX
     private fun clearEngineLogs() {
+        logFlushHandler.removeCallbacks(engineLogFlushTask)
+        logFlushScheduled = false
+        pendingEngineLogLines.clear()
         engineLogLines.clear()
         engineLogLines.add(buildDeviceNetworkHeader())
 
         if (::engineLogView.isInitialized) {
-            engineLogView.text = engineLogLines.joinToString("\\n")
+            engineLogView.text = engineLogLines.joinToString("\n")
         }
     }
 
@@ -876,6 +909,23 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val prefs = getPreferences(MODE_PRIVATE)
+        try {
+            SecurePreferenceStore.migrate(
+                this,
+                prefs,
+                setOf("subscription_url", "imported_vmess_outbound", "imported_vmess_name", "udp_server", "udp_username", "udp_password", "udp_sni")
+            )
+        } catch (error: Exception) {
+            // Fail closed: never start the VPN UI while sensitive legacy data
+            // could not be migrated and verified in encrypted storage.
+            Toast.makeText(
+                this,
+                "Migration sécurisée impossible. Vérifie le stockage de l'appareil puis réessaie.",
+                Toast.LENGTH_LONG
+            ).show()
+            finish()
+            return
+        }
 
         val themePrefs = getSharedPreferences(
             "xxx_core_prefs",
@@ -963,6 +1013,95 @@ class MainActivity : Activity() {
 
         drawerLayout.addView(drawerBrand)
 
+        // COMMUNICATION SHORTCUTS: compact horizontal rows with labels beside icons.
+        val communicationShortcuts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(0, 4, 0, 12)
+        }
+
+        fun addCommunicationShortcut(
+            label: String,
+            iconRes: Int,
+            tint: Int,
+            onClick: () -> Unit
+        ) {
+            val option = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(
+                    (14 * resources.displayMetrics.density).toInt(),
+                    0,
+                    (14 * resources.displayMetrics.density).toInt(),
+                    0
+                )
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = 14f * resources.displayMetrics.density
+                    setColor(android.graphics.Color.rgb(22, 27, 45))
+                    setStroke(
+                        (1.2f * resources.displayMetrics.density).toInt(),
+                        tint
+                    )
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick() }
+                contentDescription = label
+            }
+
+            val iconView = ImageView(this).apply {
+                setImageResource(iconRes)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = null
+            }
+            option.addView(iconView, LinearLayout.LayoutParams(
+                (26 * resources.displayMetrics.density).toInt(),
+                (26 * resources.displayMetrics.density).toInt()
+            ))
+
+            val labelView = TextView(this).apply {
+                text = label
+                textSize = 14f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(android.graphics.Color.WHITE)
+                maxLines = 1
+                setPadding((12 * resources.displayMetrics.density).toInt(), 0, 0, 0)
+            }
+            option.addView(labelView, LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ))
+
+            communicationShortcuts.addView(option, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (54 * resources.displayMetrics.density).toInt()
+            ).apply {
+                marginStart = (4 * resources.displayMetrics.density).toInt()
+                marginEnd = (4 * resources.displayMetrics.density).toInt()
+                topMargin = (4 * resources.displayMetrics.density).toInt()
+                bottomMargin = (4 * resources.displayMetrics.density).toInt()
+            })
+        }
+
+        addCommunicationShortcut(
+            "XXX-CORE Chat",
+            R.drawable.ic_xxxcore_chat,
+            android.graphics.Color.rgb(0, 190, 255)
+        ) {
+            startActivity(Intent(this@MainActivity, ChatActivity::class.java))
+        }
+        addCommunicationShortcut(
+            "Notification",
+            R.drawable.ic_xxxcore_notification,
+            android.graphics.Color.rgb(190, 105, 255)
+        ) {
+            NotificationCenter.show(this@MainActivity)
+        }
+        drawerLayout.addView(communicationShortcuts)
+
         fun styleDrawerButton(button: Button, icon: Int) {
             button.textSize = 16f
             button.setCompoundDrawablesWithIntrinsicBounds(
@@ -1037,6 +1176,9 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     when (label) {
                         "Import Config" -> showImportOptionsDialog()
+
+                        "Notifications" -> NotificationCenter.show(this@MainActivity)
+                        "XXX-CORE Chat" -> startActivity(Intent(this@MainActivity, ChatActivity::class.java))
 
                         "Groupes WhatsApp" -> showWhatsAppGroupsDialog()
 
@@ -1122,13 +1264,27 @@ class MainActivity : Activity() {
             }
         }
 
+        val logoutButton = Button(this).apply {
+            text = "DÉCONNEXION"
+            textSize = 11f
+            setTextColor(android.graphics.Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(145, 45, 65))
+                cornerRadius = 18f
+            }
+            setOnClickListener { confirmClientLogout() }
+        }
+
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             addView(menuButton, LinearLayout.LayoutParams(0, (48 * resources.displayMetrics.density).toInt(), 1f).apply {
-                marginEnd = (8 * resources.displayMetrics.density).toInt()
+                marginEnd = (6 * resources.displayMetrics.density).toInt()
             })
-            addView(returnButton, LinearLayout.LayoutParams(0, (48 * resources.displayMetrics.density).toInt(), 1f))
+            addView(returnButton, LinearLayout.LayoutParams(0, (48 * resources.displayMetrics.density).toInt(), 1f).apply {
+                marginEnd = (6 * resources.displayMetrics.density).toInt()
+            })
+            addView(logoutButton, LinearLayout.LayoutParams(0, (48 * resources.displayMetrics.density).toInt(), 1f))
         }
 
         // TITLE
@@ -1409,23 +1565,7 @@ class MainActivity : Activity() {
                     updateConnectionButton()
 
                 } else {
-                    vpnStartRequested = true
-                    vpnTrafficDetected = false
-                    currentUploadRate = 0L
-                    currentDownloadRate = 0L
-                    updateConnectionButton()
-                    status.text = "Demande de connexion VPN..."
-                    val vpnIntent =
-                        VpnService.prepare(this@MainActivity)
-
-                    if (vpnIntent != null) {
-                        startActivityForResult(
-                            vpnIntent,
-                            vpnRequestCode
-                        )
-                    } else {
-                        showVpnAuthorizationGranted()
-                    }
+                    verifyAccessAndPrepareVpn()
                 }
             }
         }
@@ -1680,6 +1820,64 @@ class MainActivity : Activity() {
         refreshServerCard()
     }
 
+    private fun confirmClientLogout() {
+        AlertDialog.Builder(this)
+            .setTitle("Déconnexion du compte")
+            .setMessage("Le tunnel VPN sera arrêté et la session client sera fermée sur cet appareil.")
+            .setNegativeButton("ANNULER", null)
+            .setPositiveButton("SE DÉCONNECTER") { _, _ ->
+                vpnStartRequested = false
+                vpnEngineActive = false
+                startService(Intent(this, FrankVpnService::class.java).apply {
+                    action = FrankVpnService.ACTION_DISCONNECT
+                })
+                listOf(
+                    "subscription_url",
+                    "imported_vmess_outbound",
+                    "imported_vmess_name",
+                    "udp_server",
+                    "udp_username",
+                    "udp_password",
+                    "udp_sni"
+                ).forEach { SecurePreferenceStore.remove(this, it) }
+                getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+                    .edit()
+                    .remove("free_mode")
+                    .apply()
+                Thread({
+                    val revoked = try {
+                        ClientAuthManager.logout(applicationContext)
+                    } catch (_: Exception) {
+                        // Never leave the user trapped in MainActivity because
+                        // a network, crypto or WorkManager operation failed.
+                        false
+                    }
+
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+
+                        Toast.makeText(
+                            this,
+                            if (revoked) {
+                                "Session client fermée."
+                            } else {
+                                "Déconnexion locale effectuée. Révocation serveur en attente de confirmation."
+                            },
+                            Toast.LENGTH_LONG
+                        ).show()
+
+                        startActivity(Intent(this, LoginActivity::class.java).apply {
+                            putExtra("show_access_selector", true)
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TASK
+                        })
+                        finish()
+                    }
+                }, "xxx-core-client-logout").start()
+            }
+            .show()
+    }
+
     private fun returnToPreviousSection() {
         if (intent.getBooleanExtra("from_admin", false)) {
             finish()
@@ -1759,16 +1957,9 @@ class MainActivity : Activity() {
                                     "${config.server}:${config.port}"
                                 }
 
-                                getPreferences(MODE_PRIVATE).edit()
-                                    .putString(
-                                        "imported_vmess_outbound",
-                                        outbound.toString(2)
-                                    )
-                                    .putString(
-                                        "imported_vmess_name",
-                                        configName
-                                    )
-                                    .apply()
+                                SecurePreferenceStore.putString(this, "imported_vmess_outbound", outbound.toString(2))
+                                SecurePreferenceStore.putString(this, "imported_vmess_name", configName)
+                                clearSignedXxxCoreMetadataAfterManualImport()
 
                                 refreshServerCard()
                                 dialog.dismiss()
@@ -1784,16 +1975,9 @@ class MainActivity : Activity() {
                                             outbound.getInt("server_port")
                                     }
 
-                                getPreferences(MODE_PRIVATE).edit()
-                                    .putString(
-                                        "imported_vmess_outbound",
-                                        outbound.toString(2)
-                                    )
-                                    .putString(
-                                        "imported_vmess_name",
-                                        configName
-                                    )
-                                    .apply()
+                                SecurePreferenceStore.putString(this, "imported_vmess_outbound", outbound.toString(2))
+                                SecurePreferenceStore.putString(this, "imported_vmess_name", configName)
+                                clearSignedXxxCoreMetadataAfterManualImport()
 
                                 refreshServerCard()
                                 dialog.dismiss()
@@ -1894,6 +2078,22 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * A manually imported VMess/VLESS link is not governed by the expiry
+     * or Protextras metadata of a previously imported signed XXXCORE file.
+     * Clear that metadata only after the new outbound has been saved.
+     */
+    private fun clearSignedXxxCoreMetadataAfterManualImport() {
+        val cleared = getPreferences(MODE_PRIVATE).edit()
+            .remove("xxxcore_expires_at")
+            .remove("expiry_date")
+            .remove("protextras")
+            .commit()
+        check(cleared) {
+            "Impossible de réinitialiser les métadonnées de l'ancien fichier XXXCORE."
+        }
+    }
+
     // XXXCORE PASSWORD DIALOG
     private fun showXxxCorePasswordDialog(content: String) {
         val passwordInput = EditText(this).apply {
@@ -1950,53 +2150,32 @@ class MainActivity : Activity() {
         val prefs = getPreferences(MODE_PRIVATE)
         val editor = prefs.edit()
 
-        editor.putString(
-            "subscription_url",
-            payload.optString("subscription_url", "")
+        val hasUdpConfig = payload.has("udp_server")
+        SecurePreferenceStore.putStrings(
+            this,
+            mapOf(
+                "subscription_url" to payload.optString("subscription_url", ""),
+                "imported_vmess_outbound" to payload.optString("imported_vmess_outbound", ""),
+                "imported_vmess_name" to payload.optString("imported_vmess_name", ""),
+                "udp_server" to if (hasUdpConfig) payload.optString("udp_server", "") else null,
+                "udp_username" to if (hasUdpConfig) payload.optString("udp_username", "") else null,
+                "udp_password" to if (hasUdpConfig) payload.optString("udp_password", "") else null,
+                "udp_sni" to if (hasUdpConfig) payload.optString("udp_sni", "") else null
+            )
         )
 
-        editor.putString(
-            "imported_vmess_outbound",
-            payload.optString("imported_vmess_outbound", "")
-        )
-
-        editor.putString(
-            "imported_vmess_name",
-            payload.optString("imported_vmess_name", "")
-        )
-
-        editor.putString(
-            "expiry_date",
-            payload.optString("expiry_date", "")
-        )
-
+        editor.putString("expiry_date", payload.optString("expiry_date", ""))
         editor.putLong("xxxcore_expires_at", expiry)
-
         val protextras = payload.optJSONObject("protextras")
         if (protextras != null) {
             editor.putString("protextras", protextras.toString())
+        } else {
+            editor.remove("protextras")
         }
 
-        if (payload.has("udp_server")) {
-            editor.putString(
-                "udp_server",
-                payload.optString("udp_server")
-            )
-            editor.putString(
-                "udp_username",
-                payload.optString("udp_username")
-            )
-            editor.putString(
-                "udp_password",
-                payload.optString("udp_password")
-            )
-            editor.putString(
-                "udp_sni",
-                payload.optString("udp_sni")
-            )
+        check(editor.commit()) {
+            "Impossible d'enregistrer les métadonnées de la configuration importée."
         }
-
-        editor.apply()
         refreshServerCard()
 
         AlertDialog.Builder(this)
@@ -2100,11 +2279,82 @@ class MainActivity : Activity() {
     }
 
     // VPN AUTHORIZATION AND ENGINE START
+    /**
+     * Revalidates paid client access immediately before requesting VPN consent.
+     * FREE and administrator profiles keep their independent access paths.
+     */
+    private fun verifyAccessAndPrepareVpn() {
+        val isAdmin = intent.getBooleanExtra("from_admin", false)
+        val isFree = getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+            .getBoolean("free_mode", false)
+
+        fun prepareVpn() {
+            if (isFinishing || isDestroyed) return
+            vpnStartRequested = true
+            vpnTrafficDetected = false
+            currentUploadRate = 0L
+            currentDownloadRate = 0L
+            updateConnectionButton()
+            status.text = "Demande de connexion VPN..."
+            val vpnIntent = VpnService.prepare(this)
+            if (vpnIntent != null) {
+                startActivityForResult(vpnIntent, vpnRequestCode)
+            } else {
+                showVpnAuthorizationGranted()
+            }
+        }
+
+        if (isAdmin || isFree) {
+            prepareVpn()
+            return
+        }
+
+        vpnButton?.isEnabled = false
+        status.text = "Vérification de votre abonnement..."
+        Thread({
+            val valid = try {
+                ClientAuthManager.verifySession(applicationContext) != null
+            } catch (_: Exception) {
+                false
+            }
+
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                vpnButton?.isEnabled = true
+                if (valid) {
+                    prepareVpn()
+                } else {
+                    vpnStartRequested = false
+                    updateConnectionButton()
+                    status.text = "Session client invalide ou expirée"
+                    Toast.makeText(
+                        this,
+                        "Reconnecte-toi à ton compte client pour utiliser l'accès payant.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }, "xxx-core-paid-session-check").start()
+    }
+
     private fun showVpnAuthorizationGranted() {
 
         val prefs = getPreferences(MODE_PRIVATE)
+        val signedConfigExpiry = prefs.getLong("xxxcore_expires_at", 0L)
+        if (signedConfigExpiry > 0L &&
+            System.currentTimeMillis() / 1000L >= signedConfigExpiry
+        ) {
+            status.text = "Configuration XXXCORE expirée"
+            Toast.makeText(
+                this,
+                "Cette configuration signée a expiré. Importe un fichier valide.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
 
-        val outboundJson = prefs.getString(
+        val outboundJson = SecurePreferenceStore.getString(
+            this,
             "imported_vmess_outbound",
             null
         )
@@ -2135,6 +2385,25 @@ class MainActivity : Activity() {
                 putExtra(
                     FrankVpnService.EXTRA_OUTBOUND_JSON,
                     outboundJson
+                )
+                putExtra(
+                    FrankVpnService.EXTRA_CONFIG_EXPIRES_AT,
+                    signedConfigExpiry
+                )
+                putExtra(
+                    FrankVpnService.EXTRA_PROFILE_NAME,
+                    SecurePreferenceStore.getString(this@MainActivity, "imported_vmess_name", "Custom Profile")
+                        ?: "Custom Profile"
+                )
+                putExtra(
+                    FrankVpnService.EXTRA_ADMIN_ACCESS,
+                    intent.getBooleanExtra("from_admin", false)
+                )
+                putExtra(
+                    FrankVpnService.EXTRA_FREE_ACCESS,
+                    getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+                        .getBoolean("free_mode", false) &&
+                        !intent.getBooleanExtra("from_admin", false)
                 )
             }
 

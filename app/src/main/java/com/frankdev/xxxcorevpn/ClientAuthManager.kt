@@ -4,6 +4,11 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -34,6 +39,9 @@ object ClientAuthManager {
     private const val PREFS_NAME = "xxx_core_auth_secure"
     private const val TOKEN_CIPHER = "token_ciphertext"
     private const val TOKEN_IV = "token_iv"
+    private const val PENDING_TOKEN_CIPHER = "pending_logout_ciphertext"
+    private const val PENDING_TOKEN_IV = "pending_logout_iv"
+    private const val PENDING_LOGOUT_WORK = "xxx_core_pending_logout"
     private const val KEY_ALIAS = "xxx_core_client_auth_aes"
 
     private const val CONNECT_TIMEOUT = 15000
@@ -44,6 +52,10 @@ object ClientAuthManager {
         username: String,
         password: String
     ): ClientAuthAccount {
+        if (!retryPendingLogout(context)) {
+            throw ClientAuthException(409, "Une ancienne session attend sa révocation. Réessaie dès que la connexion Internet est stable.")
+        }
+
         val cleanUsername = username.trim().lowercase()
 
         require(cleanUsername.matches(Regex("[a-z0-9_.-]{3,32}"))) {
@@ -59,27 +71,67 @@ object ClientAuthManager {
         }
 
         val response = request("/client/login", body, null)
-
         val token = response.optString("token")
-        val tokenType = response.optString("token_type")
-
-        if (tokenType != "Bearer" ||
+        if (response.optString("status") != "authenticated" ||
+            response.optString("role") != "client" ||
+            response.optString("token_type") != "Bearer" ||
             !token.matches(Regex("[0-9a-f]{64}"))
         ) {
             throw IllegalStateException("Réponse d'authentification invalide.")
         }
 
-        saveToken(context, token)
-
         val client = response.optJSONObject("client")
+            ?: throw IllegalStateException("Réponse client incomplète.")
         val subscription = response.optJSONObject("subscription")
+            ?: throw IllegalStateException("Abonnement client absent.")
+        val expiresAt = response.optLong("expires_at", 0L)
+        val subscriptionExpiresAt = subscription.optLong("expires_at", 0L)
+        val now = System.currentTimeMillis() / 1000L
+        require(client.optString("username").isNotBlank() &&
+            subscription.optString("plan_name").isNotBlank() &&
+            expiresAt > now && subscriptionExpiresAt > now
+        ) { "Compte, session ou abonnement invalide." }
+
+        try {
+            saveToken(context, token)
+        } catch (storageError: Exception) {
+            // The server has issued a live session, but this device cannot
+            // persist its credential. Queue revocation so the server session
+            // is not silently orphaned and blocks the next login.
+            val pendingSaved = try {
+                savePendingLogout(context, token)
+            } catch (_: Exception) {
+                false
+            }
+            val revoked = if (pendingSaved) {
+                revokePendingLogout(context)
+            } else {
+                // Even if local storage is unavailable, make a best-effort
+                // direct revocation with the token still held in memory.
+                try {
+                    val logoutResponse = request("/client/logout", JSONObject(), token)
+                    logoutResponse.optString("status") == "logged_out"
+                } catch (error: ClientAuthException) {
+                    error.httpCode == 401 || error.httpCode == 403
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            if (pendingSaved && !revoked) {
+                schedulePendingLogoutRetry(context)
+            }
+            throw IllegalStateException(
+                "Session non enregistrée sur cet appareil. Recommence la connexion.",
+                storageError
+            )
+        }
 
         return ClientAuthAccount(
-            username = client?.optString("username").orEmpty(),
-            planName = subscription?.optString("plan_name").orEmpty(),
-            subscriptionExpiresAt = subscription?.optLong("expires_at") ?: 0L,
-            quotaBytes = subscription?.optLong("quota_bytes") ?: 0L,
-            sessionExpiresAt = response.optLong("expires_at")
+            username = client.getString("username"),
+            planName = subscription.getString("plan_name"),
+            subscriptionExpiresAt = subscriptionExpiresAt,
+            quotaBytes = subscription.optLong("quota_bytes"),
+            sessionExpiresAt = expiresAt
         )
     }
 
@@ -95,41 +147,137 @@ object ClientAuthManager {
             throw error
         }
 
-        val client = response.optJSONObject("client")
-        val subscription = response.optJSONObject("subscription")
-        val session = response.optJSONObject("session")
+        try {
+            require(response.optString("status") == "authenticated" &&
+                response.optString("role") == "client") {
+                "Session client non authentifiée."
+            }
+            val client = response.optJSONObject("client")
+                ?: throw IllegalStateException("Réponse client incomplète.")
+            val subscription = response.optJSONObject("subscription")
+                ?: throw IllegalStateException("Abonnement client absent.")
+            val session = response.optJSONObject("session")
+                ?: throw IllegalStateException("Session serveur absente.")
+            val expiresAt = session.optLong("expires_at", 0L)
+            val subscriptionExpiresAt = subscription.optLong("expires_at", 0L)
+            val now = System.currentTimeMillis() / 1000L
+            require(client.optString("username").isNotBlank() &&
+                subscription.optString("plan_name").isNotBlank() &&
+                expiresAt > now && subscriptionExpiresAt > now) {
+                "Compte, session ou abonnement invalide."
+            }
 
-        return ClientAuthAccount(
-            username = client?.optString("username").orEmpty(),
-            planName = subscription?.optString("plan_name").orEmpty(),
-            subscriptionExpiresAt = subscription?.optLong("expires_at") ?: 0L,
-            quotaBytes = subscription?.optLong("quota_bytes") ?: 0L,
-            sessionExpiresAt = session?.optLong("expires_at") ?: 0L
-        )
+            return ClientAuthAccount(
+                username = client.getString("username"),
+                planName = subscription.getString("plan_name"),
+                subscriptionExpiresAt = subscriptionExpiresAt,
+                quotaBytes = subscription.optLong("quota_bytes"),
+                sessionExpiresAt = expiresAt
+            )
+        } catch (_: Exception) {
+            // A malformed 2xx response is a server/protocol failure, not proof
+            // that the credential was revoked. Preserve it for a safe retry.
+            throw ClientAuthException(502, "Réponse de session invalide. Réessaie ultérieurement.")
+        }
     }
 
     fun hasStoredToken(context: Context): Boolean {
         return loadToken(context) != null
     }
 
-    fun logout(context: Context) {
-        val token = loadToken(context)
+    /**
+     * Clears the active local credential immediately, while keeping a separately
+     * encrypted copy only until the server confirms revocation.
+     */
+    @Synchronized
+    fun logout(context: Context): Boolean {
+        val token = try {
+            loadToken(context)
+        } catch (_: Exception) {
+            // Keep damaged credentials on disk: deleting them would make
+            // remote revocation impossible to retry safely.
+            return false
+        }
 
         if (token == null) {
-            clearToken(context)
-            return
+            if (hasActiveTokenMaterial(context)) return false
+            return !hasPendingLogout(context) || retryPendingLogout(context)
         }
 
-        try {
-            request("/client/logout", JSONObject(), token)
-            clearToken(context)
+        // Do not erase the active token unless its encrypted revocation copy
+        // has been synchronously persisted and verified.
+        val pendingSaved = try {
+            savePendingLogout(context, token)
+        } catch (_: Exception) {
+            false
+        }
+        if (!pendingSaved) return false
+        clearToken(context)
+
+        val revoked = revokePendingLogout(context)
+        if (!revoked) schedulePendingLogoutRetry(context)
+        return revoked
+    }
+
+    /** Retries a queued server revocation. False means it must remain queued. */
+    @Synchronized
+    fun retryPendingLogout(context: Context): Boolean {
+        if (!hasPendingLogout(context)) return true
+        val revoked = revokePendingLogout(context)
+        if (!revoked) schedulePendingLogoutRetry(context)
+        return revoked
+    }
+
+    private fun revokePendingLogout(context: Context): Boolean {
+        return try {
+            val token = loadPendingLogout(context)
+                ?: return !hasPendingLogout(context)
+            val response = request("/client/logout", JSONObject(), token)
+            val done = response.optString("status") == "logged_out"
+            if (done) clearPendingLogout(context)
+            done
         } catch (error: ClientAuthException) {
             if (error.httpCode == 401 || error.httpCode == 403) {
-                clearToken(context)
+                // The server rejected this credential as invalid or expired.
+                clearPendingLogout(context)
+                true
             } else {
-                throw error
+                false
             }
+        } catch (_: Exception) {
+            // Missing/corrupt encrypted queue data must remain pending.
+            false
         }
+    }
+
+    private fun schedulePendingLogoutRetry(context: Context) {
+        try {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val work = OneTimeWorkRequestBuilder<PendingLogoutWorker>()
+                .setConstraints(constraints)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                PENDING_LOGOUT_WORK,
+                ExistingWorkPolicy.KEEP,
+                work
+            )
+        } catch (_: Exception) {
+            // The encrypted queue remains on disk and LoginActivity retries it
+            // on the next launch; a WorkManager error must not crash logout.
+        }
+    }
+
+    internal fun hasPendingLogout(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.contains(PENDING_TOKEN_CIPHER) ||
+            prefs.contains(PENDING_TOKEN_IV)
+    }
+
+    private fun hasActiveTokenMaterial(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.contains(TOKEN_CIPHER) || prefs.contains(TOKEN_IV)
     }
 
     private fun request(
@@ -211,7 +359,10 @@ object ClientAuthManager {
                 TOKEN_IV,
                 Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
             )
-            .apply()
+            .commit()
+            .also { committed ->
+                check(committed) { "Impossible d'enregistrer la session client de façon sécurisée." }
+            }
     }
 
     private fun loadToken(context: Context): String? {
@@ -221,33 +372,91 @@ object ClientAuthManager {
         )
 
         val encryptedText = prefs.getString(TOKEN_CIPHER, null)
-            ?: return null
         val ivText = prefs.getString(TOKEN_IV, null)
-            ?: return null
-
-        return try {
-            val encrypted = Base64.decode(encryptedText, Base64.NO_WRAP)
-            val iv = Base64.decode(ivText, Base64.NO_WRAP)
-
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(
-                Cipher.DECRYPT_MODE,
-                getOrCreateSecretKey(),
-                GCMParameterSpec(128, iv)
-            )
-
-            String(cipher.doFinal(encrypted), Charsets.UTF_8)
-        } catch (_: Exception) {
-            clearToken(context)
-            null
+        if (encryptedText == null && ivText == null) return null
+        require(!encryptedText.isNullOrBlank() && !ivText.isNullOrBlank()) {
+            "Jeton client incomplet : conservation pour diagnostic sécurisé."
         }
+
+        val encrypted = Base64.decode(encryptedText, Base64.NO_WRAP)
+        val iv = Base64.decode(ivText, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            getOrCreateSecretKey(),
+            GCMParameterSpec(128, iv)
+        )
+        val token = String(cipher.doFinal(encrypted), Charsets.UTF_8)
+        require(token.matches(Regex("[0-9a-f]{64}"))) {
+            "Jeton client illisible : conservation pour diagnostic sécurisé."
+        }
+        return token
+    }
+
+    private fun savePendingLogout(context: Context, token: String): Boolean {
+        require(token.matches(Regex("[0-9a-f]{64}"))) {
+            "Jeton de révocation invalide."
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+        val encryptedText = Base64.encodeToString(
+            cipher.doFinal(token.toByteArray(Charsets.UTF_8)),
+            Base64.NO_WRAP
+        )
+        val ivText = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        val committed = prefs.edit()
+            .putString(PENDING_TOKEN_CIPHER, encryptedText)
+            .putString(PENDING_TOKEN_IV, ivText)
+            .commit()
+
+        return committed &&
+            prefs.getString(PENDING_TOKEN_CIPHER, null) == encryptedText &&
+            prefs.getString(PENDING_TOKEN_IV, null) == ivText
+    }
+
+    private fun loadPendingLogout(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val encryptedText = prefs.getString(PENDING_TOKEN_CIPHER, null)
+        val ivText = prefs.getString(PENDING_TOKEN_IV, null)
+        if (encryptedText == null && ivText == null) return null
+        require(!encryptedText.isNullOrBlank() && !ivText.isNullOrBlank()) {
+            "Jeton de révocation incomplet : nouvelle tentative nécessaire."
+        }
+
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            getOrCreateSecretKey(),
+            GCMParameterSpec(128, Base64.decode(ivText, Base64.NO_WRAP))
+        )
+        val token = String(
+            cipher.doFinal(Base64.decode(encryptedText, Base64.NO_WRAP)),
+            Charsets.UTF_8
+        )
+        require(token.matches(Regex("[0-9a-f]{64}"))) {
+            "Jeton de révocation illisible : conservation de la file d'attente."
+        }
+        return token
+    }
+
+    private fun clearPendingLogout(context: Context) {
+        val cleared = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(PENDING_TOKEN_CIPHER)
+            .remove(PENDING_TOKEN_IV)
+            .commit()
+        check(cleared) { "Impossible de confirmer la suppression du jeton de révocation." }
     }
 
     private fun clearToken(context: Context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val cleared = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .clear()
-            .apply()
+            .remove(TOKEN_CIPHER)
+            .remove(TOKEN_IV)
+            .commit()
+        check(cleared) { "Impossible de supprimer la session client locale." }
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
