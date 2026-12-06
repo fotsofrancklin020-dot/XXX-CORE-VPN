@@ -569,17 +569,24 @@
             </div>
 
             <div class="field">
-              <label for="quotaBytes">
-                Quota en octets (0 = illimité)
-              </label>
-              <input
-                id="quotaBytes"
-                type="number"
-                required
-                min="0"
-                step="1"
-                value="0"
-              >
+              <label for="quotaAmount">Quota (0 = illimité)</label>
+              <div style="display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:10px">
+                <input
+                  id="quotaAmount"
+                  type="number"
+                  required
+                  min="0"
+                  step="any"
+                  value="0"
+                  inputmode="decimal"
+                  placeholder="Volume"
+                >
+                <select id="quotaUnit" aria-label="Unité du quota">
+                  <option value="MB">Mo</option>
+                  <option value="GB" selected>Go</option>
+                </select>
+              </div>
+              <small>Saisis le volume en Mo ou Go. La conversion en octets est automatique.</small>
             </div>
 
             <button id="saveSubscriptionBtn" type="submit">
@@ -779,7 +786,7 @@
         return "0 B";
       }
 
-      const units = ["B", "KB", "MB", "GB", "TB"];
+      const units = ["B", "Ko", "Mo", "Go", "To"];
       const index = Math.min(
         Math.floor(Math.log(value) / Math.log(1024)),
         units.length - 1
@@ -1428,7 +1435,8 @@
       $("subscriptionMessage").classList.remove("success");
 
       const durationDays = Number($("durationDays").value);
-      const quotaBytes = Number($("quotaBytes").value);
+      const quotaAmount = Number($("quotaAmount").value);
+      const quotaUnit = $("quotaUnit").value;
 
       try {
         if (
@@ -1441,13 +1449,17 @@
           );
         }
 
-        if (
-          !Number.isSafeInteger(quotaBytes) ||
-          quotaBytes < 0
-        ) {
-          throw new Error(
-            "Le quota doit être un nombre entier positif ou égal à zéro."
-          );
+        if (!Number.isFinite(quotaAmount) || quotaAmount < 0) {
+          throw new Error("Le quota doit être un volume positif ou égal à zéro.");
+        }
+
+        const quotaMultiplier = quotaUnit === "GB" ? (1024 ** 3) : (1024 ** 2);
+        const quotaBytes = quotaAmount === 0
+          ? 0
+          : Math.round(quotaAmount * quotaMultiplier);
+
+        if (!Number.isSafeInteger(quotaBytes) || quotaBytes < 0) {
+          throw new Error("Le quota saisi est trop élevé ou invalide.");
         }
 
         const result = await api(
