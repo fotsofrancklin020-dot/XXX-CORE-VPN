@@ -1,0 +1,160 @@
+package com.frankdev.xxxcorevpn
+
+import android.content.Context
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+
+/**
+ * Durable, idempotent paid-usage queue.
+ * Only byte deltas from the current ThroneCore instance are reported.
+ */
+object PaidUsageTelemetry {
+    private const val TAG = "PaidUsageTelemetry"
+    private const val PREFS = "xxx_core_paid_usage"
+    private const val QUEUE = "pending_batches"
+    private const val SESSION = "active_session_id"
+    private const val PROTOCOL = "active_protocol"
+    private const val SEQUENCE = "active_sequence"
+    private const val LAST_UPLOAD = "last_engine_upload"
+    private const val LAST_DOWNLOAD = "last_engine_download"
+    private const val PENDING_SESSION = "pending_session_id"
+    private const val PENDING_UPLOAD = "pending_upload"
+    private const val PENDING_DOWNLOAD = "pending_download"
+    private const val MAX_QUEUED_BATCHES = 1000
+
+    private val lock = Any()
+    private val executor = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "XXXCore-PaidUsage").apply { isDaemon = true }
+    }
+    @Volatile private var context: Context? = null
+    @Volatile private var flushTask: ScheduledFuture<*>? = null
+
+    fun start(context: Context, protocol: String) {
+        synchronized(lock) {
+            this.context = context.applicationContext
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            // Preserve any final unflushed bytes from a previous tunnel before
+            // assigning a fresh id to the new engine instance.
+            enqueuePendingLocked(prefs)
+            val sessionId = UUID.randomUUID().toString()
+            check(prefs.edit()
+                .putString(SESSION, sessionId)
+                .putString(PROTOCOL, protocol.take(32).ifBlank { "unknown" })
+                .putLong(SEQUENCE, 0L)
+                .putLong(LAST_UPLOAD, 0L)
+                .putLong(LAST_DOWNLOAD, 0L)
+                .commit())
+            flushTask?.cancel(false)
+            flushTask = executor.scheduleAtFixedRate({ flush(context.applicationContext) }, 15, 15, TimeUnit.SECONDS)
+        }
+        flush(context.applicationContext)
+    }
+
+    /** Receives cumulative counters for this engine instance, never lifetime totals. */
+    fun record(context: Context, uploadTotal: Long, downloadTotal: Long) {
+        synchronized(lock) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val sessionId = prefs.getString(SESSION, null) ?: return
+            val previousUpload = prefs.getLong(LAST_UPLOAD, 0L)
+            val previousDownload = prefs.getLong(LAST_DOWNLOAD, 0L)
+            val safeUpload = uploadTotal.coerceAtLeast(0L)
+            val safeDownload = downloadTotal.coerceAtLeast(0L)
+            // A decreasing engine counter indicates a reset; never subtract or
+            // charge a negative delta. The next sample becomes the new baseline.
+            val uploadDelta = if (safeUpload >= previousUpload) safeUpload - previousUpload else safeUpload
+            val downloadDelta = if (safeDownload >= previousDownload) safeDownload - previousDownload else safeDownload
+            val editor = prefs.edit()
+                .putLong(LAST_UPLOAD, safeUpload)
+                .putLong(LAST_DOWNLOAD, safeDownload)
+            if (uploadDelta > 0L || downloadDelta > 0L) {
+                val pendingSession = prefs.getString(PENDING_SESSION, null)
+                if (pendingSession == null || pendingSession == sessionId) {
+                    editor.putString(PENDING_SESSION, sessionId)
+                        .putLong(PENDING_UPLOAD, safeAdd(prefs.getLong(PENDING_UPLOAD, 0L), uploadDelta))
+                        .putLong(PENDING_DOWNLOAD, safeAdd(prefs.getLong(PENDING_DOWNLOAD, 0L), downloadDelta))
+                }
+            }
+            check(editor.commit())
+        }
+    }
+
+    fun stop(context: Context) {
+        synchronized(lock) {
+            flushTask?.cancel(false)
+            flushTask = null
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            enqueuePendingLocked(prefs)
+            prefs.edit().remove(SESSION).remove(PROTOCOL).commit()
+        }
+        flush(context.applicationContext)
+    }
+
+    private fun enqueuePendingLocked(prefs: android.content.SharedPreferences) {
+        val upload = prefs.getLong(PENDING_UPLOAD, 0L)
+        val download = prefs.getLong(PENDING_DOWNLOAD, 0L)
+        val sessionId = prefs.getString(PENDING_SESSION, null)
+        if ((upload == 0L && download == 0L) || sessionId.isNullOrBlank()) return
+
+        val queue = try { JSONArray(prefs.getString(QUEUE, "[]") ?: "[]") }
+        catch (_: Exception) { JSONArray() }
+        if (queue.length() >= MAX_QUEUED_BATCHES) {
+            Log.e(TAG, "Usage queue full; retaining pending bytes locally")
+            return
+        }
+
+        val sequence = prefs.getLong(SEQUENCE, 0L) + 1L
+        val protocol = prefs.getString(PROTOCOL, "unknown") ?: "unknown"
+        val batch = JSONObject()
+            .put("session_id", sessionId)
+            .put("sequence", sequence)
+            .put("upload_bytes", upload)
+            .put("download_bytes", download)
+            .put("protocol", protocol)
+        queue.put(batch)
+        check(prefs.edit()
+            .putString(QUEUE, queue.toString())
+            .putLong(SEQUENCE, sequence)
+            .remove(PENDING_SESSION)
+            .putLong(PENDING_UPLOAD, 0L)
+            .putLong(PENDING_DOWNLOAD, 0L)
+            .commit())
+    }
+
+    private fun flush(context: Context) {
+        repeat(10) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val queue = try { JSONArray(prefs.getString(QUEUE, "[]") ?: "[]") }
+            catch (_: Exception) {
+                Log.e(TAG, "Corrupt paid usage queue; preserving local data")
+                return
+            }
+            if (queue.length() == 0) return
+            val batch = queue.optJSONObject(0) ?: return
+            try {
+                ClientAuthManager.reportUsage(context, batch)
+                synchronized(lock) {
+                    val current = try { JSONArray(prefs.getString(QUEUE, "[]") ?: "[]") }
+                    catch (_: Exception) { return }
+                    val first = current.optJSONObject(0) ?: return
+                    // Remove only the exact batch that was acknowledged by the server.
+                    if (first.optString("session_id") != batch.optString("session_id") ||
+                        first.optLong("sequence") != batch.optLong("sequence")) return
+                    val remaining = JSONArray()
+                    for (i in 1 until current.length()) remaining.put(current.get(i))
+                    check(prefs.edit().putString(QUEUE, remaining.toString()).commit())
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "Paid usage batch retained for retry", error)
+                return
+            }
+        }
+    }
+
+    private fun safeAdd(a: Long, b: Long): Long =
+        if (Long.MAX_VALUE - a < b) Long.MAX_VALUE else a + b
+}
