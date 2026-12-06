@@ -362,7 +362,7 @@ class LoginActivity : Activity() {
                 getSharedPreferences("xxx_core_access", MODE_PRIVATE)
                     .edit()
                     .putBoolean("free_mode", true)
-                    .apply()
+                    .commit()
                 openMainActivity()
             }
         }
