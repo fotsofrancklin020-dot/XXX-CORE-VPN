@@ -52,7 +52,7 @@ object PaidUsageTelemetry {
             flushTask?.cancel(false)
             flushTask = executor.scheduleAtFixedRate({ flush(context.applicationContext) }, 15, 15, TimeUnit.SECONDS)
         }
-        flush(context.applicationContext)
+        executor.execute { flush(context.applicationContext) }
     }
 
     /** Receives cumulative counters for this engine instance, never lifetime totals. */
@@ -91,7 +91,7 @@ object PaidUsageTelemetry {
             enqueuePendingLocked(prefs)
             prefs.edit().remove(SESSION).remove(PROTOCOL).commit()
         }
-        flush(context.applicationContext)
+        executor.execute { flush(context.applicationContext) }
     }
 
     private fun enqueuePendingLocked(prefs: android.content.SharedPreferences) {
@@ -126,6 +126,9 @@ object PaidUsageTelemetry {
     }
 
     private fun flush(context: Context) {
+        synchronized(lock) {
+            enqueuePendingLocked(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
+        }
         repeat(10) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val queue = try { JSONArray(prefs.getString(QUEUE, "[]") ?: "[]") }
