@@ -1013,6 +1013,89 @@ class MainActivity : Activity() {
 
         drawerLayout.addView(drawerBrand)
 
+        // FEATURE SHORTCUTS: compact icon-first tiles with labels underneath.
+        val communicationShortcuts = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, 4, 0, 14)
+        }
+
+        fun addCommunicationShortcut(
+            label: String,
+            iconRes: Int,
+            tint: Int,
+            onClick: () -> Unit
+        ) {
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(8, 12, 8, 10)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = 18f * resources.displayMetrics.density
+                    setColor(android.graphics.Color.rgb(22, 27, 45))
+                    setStroke(
+                        (1.2f * resources.displayMetrics.density).toInt(),
+                        tint
+                    )
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick() }
+                contentDescription = label
+            }
+
+            val iconView = ImageView(this).apply {
+                setImageResource(iconRes)
+                setColorFilter(tint, android.graphics.PorterDuff.Mode.SRC_IN)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = null
+            }
+            tile.addView(iconView, LinearLayout.LayoutParams(
+                (38 * resources.displayMetrics.density).toInt(),
+                (38 * resources.displayMetrics.density).toInt()
+            ))
+
+            val labelView = TextView(this).apply {
+                text = label
+                textSize = 12f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(android.graphics.Color.WHITE)
+                maxLines = 2
+                setPadding(0, 7, 0, 0)
+            }
+            tile.addView(labelView, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+
+            communicationShortcuts.addView(tile, LinearLayout.LayoutParams(
+                0,
+                (94 * resources.displayMetrics.density).toInt(),
+                1f
+            ).apply {
+                marginStart = (4 * resources.displayMetrics.density).toInt()
+                marginEnd = (4 * resources.displayMetrics.density).toInt()
+            })
+        }
+
+        addCommunicationShortcut(
+            "XXX-CORE Chat",
+            android.R.drawable.ic_dialog_email,
+            android.graphics.Color.rgb(0, 190, 255)
+        ) {
+            startActivity(Intent(this@MainActivity, ChatActivity::class.java))
+        }
+        addCommunicationShortcut(
+            "Notification",
+            android.R.drawable.ic_dialog_info,
+            android.graphics.Color.rgb(190, 105, 255)
+        ) {
+            NotificationCenter.show(this@MainActivity)
+        }
+        drawerLayout.addView(communicationShortcuts)
+
         fun styleDrawerButton(button: Button, icon: Int) {
             button.textSize = 16f
             button.setCompoundDrawablesWithIntrinsicBounds(
@@ -1114,8 +1197,6 @@ class MainActivity : Activity() {
             drawerLayout.addView(optionButton)
         }
 
-        addDrawerOption("XXX-CORE Chat", android.R.drawable.ic_dialog_email)
-        addDrawerOption("Notifications", android.R.drawable.ic_dialog_info)
         addDrawerOption("V2ray Settings", android.R.drawable.ic_menu_share)
         addDrawerOption("OpenVPN Settings", android.R.drawable.ic_lock_lock)
         addDrawerOption("Mobile IP Hunter", android.R.drawable.ic_menu_mylocation)
