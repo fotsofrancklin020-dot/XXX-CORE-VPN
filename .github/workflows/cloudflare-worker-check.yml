@@ -1,7 +1,24 @@
 name: Cloudflare Worker Check
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "index.ts"
+      - "wrangler.jsonc"
+      - "migrations/**"
+      - ".github/workflows/cloudflare-worker-check.yml"
+  push:
+    branches: [main, "security/**"]
+    paths:
+      - "index.ts"
+      - "wrangler.jsonc"
+      - "migrations/**"
+      - ".github/workflows/cloudflare-worker-check.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   check:
