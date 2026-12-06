@@ -26,6 +26,9 @@ object PaidUsageTelemetry {
     private const val PENDING_SESSION = "pending_session_id"
     private const val PENDING_UPLOAD = "pending_upload"
     private const val PENDING_DOWNLOAD = "pending_download"
+    private const val PENDING_PROTOCOL = "pending_protocol"
+    private const val PENDING_SUBSCRIPTION = "pending_subscription"
+    private const val MAX_QUEUED_BATCHES = 1000
 
     private val lock = Any()
     private val executor = Executors.newSingleThreadScheduledExecutor { task ->
@@ -41,6 +44,9 @@ object PaidUsageTelemetry {
             // Preserve any final unflushed bytes from a previous tunnel before
             // assigning a fresh id to the new engine instance.
             enqueuePendingLocked(prefs)
+            if (prefs.getString(PENDING_SESSION, null) != null) {
+                throw IllegalStateException("Synchronisation du quota en attente. Connecte-toi à Internet avant de relancer le VPN.")
+            }
             val sessionId = UUID.randomUUID().toString()
             check(prefs.edit()
                 .putString(SESSION, sessionId)
@@ -69,6 +75,8 @@ object PaidUsageTelemetry {
             // charge a negative delta. The next sample becomes the new baseline.
             val uploadDelta = if (safeUpload >= previousUpload) safeUpload - previousUpload else safeUpload
             val downloadDelta = if (safeDownload >= previousDownload) safeDownload - previousDownload else safeDownload
+            val queued = try { JSONArray(prefs.getString(QUEUE, "[]") ?: "[]").length() } catch (_: Exception) { MAX_QUEUED_BATCHES }
+            if (queued >= MAX_QUEUED_BATCHES) return
             val editor = prefs.edit()
                 .putLong(LAST_UPLOAD, safeUpload)
                 .putLong(LAST_DOWNLOAD, safeDownload)
@@ -76,6 +84,8 @@ object PaidUsageTelemetry {
                 val pendingSession = prefs.getString(PENDING_SESSION, null)
                 if (pendingSession == null || pendingSession == sessionId) {
                     editor.putString(PENDING_SESSION, sessionId)
+                        .putString(PENDING_PROTOCOL, prefs.getString(PROTOCOL, "unknown") ?: "unknown")
+                        .putString(PENDING_SUBSCRIPTION, prefs.getString(SUBSCRIPTION, "") ?: "")
                         .putLong(PENDING_UPLOAD, safeAdd(prefs.getLong(PENDING_UPLOAD, 0L), uploadDelta))
                         .putLong(PENDING_DOWNLOAD, safeAdd(prefs.getLong(PENDING_DOWNLOAD, 0L), downloadDelta))
                 }
@@ -103,14 +113,16 @@ object PaidUsageTelemetry {
 
         val queue = try { JSONArray(prefs.getString(QUEUE, "[]") ?: "[]") }
         catch (_: Exception) { JSONArray() }
+        if (queue.length() >= MAX_QUEUED_BATCHES) return
         var remainingUpload = upload
         var remainingDownload = download
         var sequence = prefs.getLong(SEQUENCE, 0L)
-        val protocol = prefs.getString(PROTOCOL, "unknown") ?: "unknown"
-        val subscriptionId = prefs.getString(SUBSCRIPTION, null) ?: return
+        val protocol = prefs.getString(PENDING_PROTOCOL, "unknown") ?: "unknown"
+        val subscriptionId = prefs.getString(PENDING_SUBSCRIPTION, null).orEmpty()
+        if (subscriptionId.isBlank()) return
         // Server accepts at most 1 GiB per batch. Split larger offline backlogs
         // into immutable chunks while retaining a unique sequence per chunk.
-        while (remainingUpload > 0L || remainingDownload > 0L) {
+        while ((remainingUpload > 0L || remainingDownload > 0L) && queue.length() < MAX_QUEUED_BATCHES) {
             val uploadChunk = remainingUpload.coerceAtMost(1073741824L)
             val downloadChunk = remainingDownload.coerceAtMost(1073741824L - uploadChunk)
             sequence += 1L
@@ -128,9 +140,20 @@ object PaidUsageTelemetry {
             .putString(QUEUE, queue.toString())
             .putLong(SEQUENCE, sequence)
             .remove(PENDING_SESSION)
-            .putLong(PENDING_UPLOAD, 0L)
-            .putLong(PENDING_DOWNLOAD, 0L)
+            .remove(PENDING_PROTOCOL)
+            .remove(PENDING_SUBSCRIPTION)
+            .putLong(PENDING_UPLOAD, remainingUpload)
+            .putLong(PENDING_DOWNLOAD, remainingDownload)
             .commit())
+        if (remainingUpload > 0L || remainingDownload > 0L) {
+            // Preserve the remainder under the same session and metadata. The
+            // next acknowledged queue drain will make room for more chunks.
+            check(prefs.edit()
+                .putString(PENDING_SESSION, sessionId)
+                .putString(PENDING_PROTOCOL, protocol)
+                .putString(PENDING_SUBSCRIPTION, subscriptionId)
+                .commit())
+        }
     }
 
     private fun flush(context: Context) {
