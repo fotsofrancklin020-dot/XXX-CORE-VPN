@@ -2268,8 +2268,9 @@ class MainActivity : Activity() {
                 )
                 putExtra(
                     FrankVpnService.EXTRA_FREE_ACCESS,
-                    getSharedPreferences("xxx_core_access", MODE_PRIVATE)
-                        .getBoolean("free_mode", false)
+                    intent.getBooleanExtra("from_admin", false) ||
+                        getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+                            .getBoolean("free_mode", false)
                 )
             }
 
