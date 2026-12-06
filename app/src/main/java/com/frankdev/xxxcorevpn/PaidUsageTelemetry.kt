@@ -19,6 +19,7 @@ object PaidUsageTelemetry {
     private const val QUEUE = "pending_batches"
     private const val SESSION = "active_session_id"
     private const val PROTOCOL = "active_protocol"
+    private const val SUBSCRIPTION = "active_subscription_id"
     private const val SEQUENCE = "active_sequence"
     private const val LAST_UPLOAD = "last_engine_upload"
     private const val LAST_DOWNLOAD = "last_engine_download"
@@ -33,7 +34,7 @@ object PaidUsageTelemetry {
     @Volatile private var context: Context? = null
     @Volatile private var flushTask: ScheduledFuture<*>? = null
 
-    fun start(context: Context, protocol: String) {
+    fun start(context: Context, protocol: String, subscriptionId: String) {
         synchronized(lock) {
             this.context = context.applicationContext
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -44,6 +45,7 @@ object PaidUsageTelemetry {
             check(prefs.edit()
                 .putString(SESSION, sessionId)
                 .putString(PROTOCOL, protocol.take(32).ifBlank { "unknown" })
+                .putString(SUBSCRIPTION, subscriptionId)
                 .putLong(SEQUENCE, 0L)
                 .putLong(LAST_UPLOAD, 0L)
                 .putLong(LAST_DOWNLOAD, 0L)
@@ -88,7 +90,7 @@ object PaidUsageTelemetry {
             flushTask = null
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             enqueuePendingLocked(prefs)
-            prefs.edit().remove(SESSION).remove(PROTOCOL).commit()
+            prefs.edit().remove(SESSION).remove(PROTOCOL).remove(SUBSCRIPTION).commit()
         }
         executor.execute { flush(context.applicationContext) }
     }
@@ -105,6 +107,7 @@ object PaidUsageTelemetry {
         var remainingDownload = download
         var sequence = prefs.getLong(SEQUENCE, 0L)
         val protocol = prefs.getString(PROTOCOL, "unknown") ?: "unknown"
+        val subscriptionId = prefs.getString(SUBSCRIPTION, null) ?: return
         // Server accepts at most 1 GiB per batch. Split larger offline backlogs
         // into immutable chunks while retaining a unique sequence per chunk.
         while (remainingUpload > 0L || remainingDownload > 0L) {
@@ -116,7 +119,8 @@ object PaidUsageTelemetry {
                 .put("sequence", sequence)
                 .put("upload_bytes", uploadChunk)
                 .put("download_bytes", downloadChunk)
-                .put("protocol", protocol))
+                .put("protocol", protocol)
+                .put("subscription_id", subscriptionId))
             remainingUpload -= uploadChunk
             remainingDownload -= downloadChunk
         }
