@@ -41,6 +41,7 @@ class FrankVpnService : VpnService() {
         const val EXTRA_CONFIG_EXPIRES_AT = "config_expires_at"
         const val EXTRA_PROFILE_NAME = "profile_name"
         const val EXTRA_FREE_ACCESS = "free_access"
+        const val EXTRA_ADMIN_ACCESS = "admin_access"
 
         const val ACTION_ENGINE_LOG =
             "com.frankdev.xxxcorevpn.ENGINE_LOG"
@@ -165,14 +166,49 @@ class FrankVpnService : VpnService() {
                     getSharedPreferences("xxx_core_access", MODE_PRIVATE)
                         .getBoolean("free_mode", false)
                 )
+                val adminMode = intent.getBooleanExtra(EXTRA_ADMIN_ACCESS, false)
                 val profileName = intent.getStringExtra(EXTRA_PROFILE_NAME) ?: "Custom Profile"
-                if (freeMode) {
+
+                if (freeMode && !adminMode) {
                     // FREE access uses the user's own outbound and does not create a paid session.
                     showForegroundNotification("Connexion VPN · FREE")
                     try {
                         startTunnel(outboundJson, true, profileName)
                     } catch (error: Throwable) {
                         handleConnectionFailure(error, startId)
+                    }
+                    return START_NOT_STICKY
+                }
+
+                if (adminMode) {
+                    // An administrator may test custom VPN profiles without a client account,
+                    // but the stored administrator session must be verified server-side.
+                    authCheckInProgress = true
+                    val requestedGeneration = ++authGeneration
+                    showForegroundNotification("Vérification administrateur...")
+                    authExecutor.execute {
+                        try {
+                            if (!AdminAuthManager.verifySession(applicationContext)) {
+                                throw IllegalStateException("Session administrateur non valide.")
+                            }
+                            Handler(Looper.getMainLooper()).post {
+                                if (requestedGeneration != authGeneration) return@post
+                                authCheckInProgress = false
+                                if (instance != null || starting) return@post
+                                try {
+                                    Log.i(TAG, "Session administrateur validée")
+                                    startTunnel(outboundJson, false, profileName, "ADMIN")
+                                } catch (error: Throwable) {
+                                    handleConnectionFailure(error, startId)
+                                }
+                            }
+                        } catch (error: Throwable) {
+                            Handler(Looper.getMainLooper()).post {
+                                if (requestedGeneration != authGeneration) return@post
+                                authCheckInProgress = false
+                                handleConnectionFailure(error, startId)
+                            }
+                        }
                     }
                     return START_NOT_STICKY
                 }
@@ -217,7 +253,7 @@ class FrankVpnService : VpnService() {
         showErrorNotification(error.message ?: error.javaClass.simpleName)
         stopSelf(startId)
     }
-    private fun startTunnel(outboundJson: String, isFreeAccess: Boolean, profileName: String) {
+    private fun startTunnel(outboundJson: String, isFreeAccess: Boolean, profileName: String, accessModeOverride: String? = null) {
 
         if (starting || instance != null) return
 
@@ -311,12 +347,12 @@ class FrankVpnService : VpnService() {
                         }
                     }
                 }
-                showForegroundNotification(if (isFreeAccess) "Moteur VPN démarré · FREE" else "Moteur VPN démarré · PAID")
+                showForegroundNotification("Moteur VPN démarré · ${accessModeOverride ?: if (isFreeAccess) "FREE" else "PAID"}")
                 startTrafficMonitoring(engine)
 
                 // Record only after engine.start() and foreground setup succeeded.
                 val notificationDetails = NotificationCenter.createSessionDetails(
-                    activeOutbound.toString(), profileName, isFreeAccess
+                    activeOutbound.toString(), profileName, isFreeAccess, accessModeOverride
                 )
                 activeNotificationDetails = notificationDetails
                 NotificationCenter.record(this, true, notificationDetails)
