@@ -371,6 +371,52 @@
       overflow-wrap:anywhere;
     }
 
+    .quota-progress {
+      margin-top:16px;
+      padding:16px;
+      background:var(--panel2);
+      border:1px solid var(--line);
+      border-radius:12px;
+    }
+
+    .quota-progress-head {
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      gap:12px;
+      margin-bottom:10px;
+      font-weight:750;
+    }
+
+    .quota-progress-track {
+      height:12px;
+      overflow:hidden;
+      border-radius:999px;
+      background:#0b1524;
+      border:1px solid var(--line);
+    }
+
+    .quota-progress-fill {
+      height:100%;
+      width:0;
+      border-radius:inherit;
+      transition:width .25s ease;
+      background:#35d889;
+    }
+
+    .quota-progress-fill.info { background:#46a8ff; }
+    .quota-progress-fill.warning { background:#f0ad3d; }
+    .quota-progress-fill.danger { background:#ff7185; }
+
+    .quota-progress-meta {
+      display:flex;
+      justify-content:space-between;
+      gap:12px;
+      margin-top:8px;
+      color:var(--muted);
+      font-size:12px;
+    }
+
     .subscription-actions {
       display:flex;
       flex-wrap:wrap;
@@ -764,11 +810,13 @@
           showLogin("Session expirée. Veuillez vous reconnecter.");
         }
 
-        throw new Error(
+        const error = new Error(
           data.message ||
           data.error ||
           "Erreur serveur (" + response.status + ")"
         );
+        error.status = response.status;
+        throw error;
       }
 
       return data;
@@ -1052,8 +1100,14 @@
         const row = document.createElement("tr");
         const cell = document.createElement("td");
         cell.colSpan = 7; cell.className = "empty";
-        cell.textContent = "Unable to load FREE sessions. Apply migration 0003 if it is not installed.";
-        row.append(cell); body.append(row); message.textContent = error.message;
+        const authFailure = error.status === 401 || error.status === 403;
+        cell.textContent = authFailure
+          ? "Session administrateur expirée ou refusée. Reconnecte-toi puis actualise."
+          : error.status >= 500
+            ? "Le serveur n'a pas pu charger les sessions FREE. Vérifier les journaux Worker et la présence de la migration 0003."
+            : "Impossible de charger les sessions FREE.";
+        row.append(cell); body.append(row);
+        message.textContent = error.message;
       }
     }
     $("refreshFreeSessionsBtn").addEventListener("click", loadFreeVpnSessions);
@@ -1379,6 +1433,53 @@
           );
 
           details.append(grid);
+
+          if (quota > 0) {
+            const percentage = Math.min(100, Math.max(0,
+              (totalPeriodUsage / quota) * 100
+            ));
+            const roundedPercentage = Math.round(percentage);
+            const level = percentage >= 90 ? "danger"
+              : percentage >= 80 ? "warning"
+              : percentage >= 50 ? "info" : "normal";
+
+            const progress = document.createElement("section");
+            progress.className = "quota-progress";
+            progress.setAttribute("aria-label", "Consommation du forfait");
+
+            const head = document.createElement("div");
+            head.className = "quota-progress-head";
+            const title = document.createElement("span");
+            title.textContent = "Consommation du forfait";
+            const value = document.createElement("strong");
+            value.textContent = roundedPercentage + " %";
+            head.append(title, value);
+
+            const track = document.createElement("div");
+            track.className = "quota-progress-track";
+            track.setAttribute("role", "progressbar");
+            track.setAttribute("aria-valuemin", "0");
+            track.setAttribute("aria-valuemax", "100");
+            track.setAttribute("aria-valuenow", String(roundedPercentage));
+            track.setAttribute("aria-label", "Pourcentage du quota consommé");
+
+            const fill = document.createElement("div");
+            fill.className = "quota-progress-fill" +
+              (level === "normal" ? "" : " " + level);
+            fill.style.width = percentage + "%";
+            track.append(fill);
+
+            const meta = document.createElement("div");
+            meta.className = "quota-progress-meta";
+            const used = document.createElement("span");
+            used.textContent = formatBytes(totalPeriodUsage) + " consommés";
+            const left = document.createElement("span");
+            left.textContent = remaining + " restants";
+            meta.append(used, left);
+
+            progress.append(head, track, meta);
+            details.append(progress);
+          }
         }
 
         const lifetimeTitle = document.createElement("h2");
