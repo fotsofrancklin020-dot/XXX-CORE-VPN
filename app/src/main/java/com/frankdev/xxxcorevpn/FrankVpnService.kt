@@ -40,6 +40,7 @@ class FrankVpnService : VpnService() {
         const val EXTRA_OUTBOUND_JSON = "outbound_json"
         const val EXTRA_CONFIG_EXPIRES_AT = "config_expires_at"
         const val EXTRA_PROFILE_NAME = "profile_name"
+        const val EXTRA_FREE_ACCESS = "free_access"
 
         const val ACTION_ENGINE_LOG =
             "com.frankdev.xxxcorevpn.ENGINE_LOG"
@@ -159,7 +160,11 @@ class FrankVpnService : VpnService() {
                 }
                 signedConfigExpiresAt = requestedExpiry
 
-                val freeMode = getSharedPreferences("xxx_core_access", MODE_PRIVATE).getBoolean("free_mode", false)
+                val freeMode = intent.getBooleanExtra(
+                    EXTRA_FREE_ACCESS,
+                    getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+                        .getBoolean("free_mode", false)
+                )
                 val profileName = intent.getStringExtra(EXTRA_PROFILE_NAME) ?: "Custom Profile"
                 if (freeMode) {
                     // FREE access uses the user's own outbound and does not create a paid session.
