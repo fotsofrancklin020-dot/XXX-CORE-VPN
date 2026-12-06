@@ -1236,19 +1236,18 @@ if (
         if (!session) return json({ error: "Session expired or invalid" }, 401);
         if (session.active !== 1) return json({ error: "Client account is disabled" }, 403);
 
+        // Bind each queued batch to a subscription owned by this authenticated
+        // client. Historical subscriptions remain reportable so an offline
+        // queue cannot block metering for a renewed subscription.
         const subscription = await env.DB.prepare(
           `SELECT id, quota_bytes
            FROM client_subscriptions
-           WHERE client_id = ? AND status = 'active'
-             AND starts_at <= ? AND expires_at > ?
-           ORDER BY created_at DESC LIMIT 1`
-        ).bind(session.client_id, now, now)
+           WHERE id = ? AND client_id = ?
+           LIMIT 1`
+        ).bind(body.subscription_id, session.client_id)
           .first<{ id: string; quota_bytes: number }>();
 
-        if (!subscription) return json({ error: "No active subscription" }, 403);
-        if (body.subscription_id !== subscription.id) {
-          return json({ error: "Subscription changed; reconnect to synchronize usage" }, 409);
-        }
+        if (!subscription) return json({ error: "Subscription not found for this client" }, 403);
 
         await env.DB.prepare(
           `INSERT OR IGNORE INTO client_subscription_usage
