@@ -75,8 +75,6 @@ object PaidUsageTelemetry {
             // charge a negative delta. The next sample becomes the new baseline.
             val uploadDelta = if (safeUpload >= previousUpload) safeUpload - previousUpload else safeUpload
             val downloadDelta = if (safeDownload >= previousDownload) safeDownload - previousDownload else safeDownload
-            val queued = try { JSONArray(prefs.getString(QUEUE, "[]") ?: "[]").length() } catch (_: Exception) { MAX_QUEUED_BATCHES }
-            if (queued >= MAX_QUEUED_BATCHES) return
             val editor = prefs.edit()
                 .putLong(LAST_UPLOAD, safeUpload)
                 .putLong(LAST_DOWNLOAD, safeDownload)
