@@ -936,10 +936,7 @@ if (
               `UPDATE client_sessions
                SET revoked = 1,
                    disconnected_at = ?
-               WHERE auth_session_id IN (
-                 SELECT id FROM client_auth_sessions
-                 WHERE client_id = ? AND revoked = 0
-               )
+               WHERE client_id = ?
                  AND revoked = 0`
             ).bind(now, client.id),
             env.DB.prepare(
