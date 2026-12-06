@@ -920,82 +920,42 @@ if (
           }, 403);
         }
 
-        // REVOKE EXPIRED AUTHENTICATION SESSIONS
-        await env.DB.prepare(
-          `UPDATE client_auth_sessions
-           SET revoked = 1
-           WHERE client_id = ?
-             AND revoked = 0
-             AND expires_at <= ?`
-        )
-          .bind(client.id, now)
-          .run();
-
-        // ENFORCE ONE ACTIVE DEVICE PER CLIENT
-        const existingSession = await env.DB.prepare(
-          `SELECT id
-           FROM client_auth_sessions
-           WHERE client_id = ?
-             AND revoked = 0
-             AND expires_at > ?
-           LIMIT 1`
-        )
-          .bind(client.id, now)
-          .first<{ id: string }>();
-
-        if (existingSession) {
-          return json({
-            error: "Account already connected",
-            message: "Disconnect the other device before logging in",
-          }, 409);
-        }
-
-        // CREATE CLIENT AUTHENTICATION SESSION
+        // REPLACE ANY PREVIOUS CLIENT SESSION AFTER A FRESH PASSWORD AUTHENTICATION.
+        // This keeps the one-device policy while allowing the owner to sign in again.
         const token = randomToken();
         const tokenHash = await sha256(token);
         const sessionId = crypto.randomUUID();
         const expiresAt = now + (30 * 24 * 60 * 60);
 
         try {
-          await env.DB.prepare(
-            `INSERT INTO client_auth_sessions (
-               id,
-               client_id,
-               token_hash,
-               created_at,
-               last_seen_at,
-               expires_at,
-               revoked
-             )
-             VALUES (?, ?, ?, ?, ?, ?, 0)`
-          )
-            .bind(
-              sessionId,
-              client.id,
-              tokenHash,
-              now,
-              now,
-              expiresAt
-            )
-            .run();
+          // Revoke the old VPN tunnel session and authentication session before
+          // inserting the new one. D1 batch keeps the single-active-session
+          // invariant enforced by idx_one_active_auth_session_per_client.
+          await env.DB.batch([
+            env.DB.prepare(
+              `UPDATE client_sessions
+               SET revoked = 1,
+                   disconnected_at = ?
+               WHERE auth_session_id IN (
+                 SELECT id FROM client_auth_sessions
+                 WHERE client_id = ? AND revoked = 0
+               )
+                 AND revoked = 0`
+            ).bind(now, client.id),
+            env.DB.prepare(
+              `UPDATE client_auth_sessions
+               SET revoked = 1
+               WHERE client_id = ? AND revoked = 0`
+            ).bind(client.id),
+            env.DB.prepare(
+              `INSERT INTO client_auth_sessions (
+                 id, client_id, token_hash, created_at,
+                 last_seen_at, expires_at, revoked
+               ) VALUES (?, ?, ?, ?, ?, ?, 0)`
+            ).bind(sessionId, client.id, tokenHash, now, now, expiresAt)
+          ]);
         } catch (sessionError) {
-          const concurrentSession = await env.DB.prepare(
-            `SELECT id
-             FROM client_auth_sessions
-             WHERE client_id = ?
-               AND revoked = 0
-               AND expires_at > ?
-             LIMIT 1`
-          )
-            .bind(client.id, now)
-            .first<{ id: string }>();
-
-          if (concurrentSession) {
-            return json({
-              error: "Account already connected",
-            }, 409);
-          }
-
+          console.error("CLIENT_SESSION_REPLACEMENT_ERROR:", sessionError);
           throw sessionError;
         }
 
