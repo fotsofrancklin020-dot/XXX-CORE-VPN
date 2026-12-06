@@ -14,32 +14,34 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
-signingConfigs {
-    if (!stableKeystorePath.isNullOrBlank()) {
-        create("stableDebug") {
-            storeFile = file(stableKeystorePath)
-            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
-            keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: ""
-            keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
-        }
-    }
-}
-buildTypes {   
-    getByName("debug") {
+    signingConfigs {
         if (!stableKeystorePath.isNullOrBlank()) {
-            signingConfig = signingConfigs.getByName("stableDebug")
+            create("stableDebug") {
+                storeFile = file(stableKeystorePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+            }
         }
     }
-}
-
-splits {
-    abi {
-        isEnable = true
-        reset()
-        include("arm64-v8a", "armeabi-v7a", "x86_64")
-        isUniversalApk = false
+    buildTypes {
+        getByName("debug") {
+            if (!stableKeystorePath.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("stableDebug")
+            }
+        }
     }
-}
+
+    // During development, build only the ARM64 APK to keep CI artifacts small.
+    // ARM32 and x86_64 can be re-enabled when the project is complete.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a")
+            isUniversalApk = false
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
