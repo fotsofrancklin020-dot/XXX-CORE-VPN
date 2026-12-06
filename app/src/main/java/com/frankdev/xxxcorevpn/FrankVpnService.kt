@@ -81,6 +81,7 @@ class FrankVpnService : VpnService() {
     @Volatile private var signedConfigExpiresAt = 0L
     @Volatile private var activeFreeVpnSession = false
     @Volatile private var activePaidVpnSession = false
+    @Volatile private var activePaidSubscriptionId: String? = null
     @Volatile private var activeNotificationDetails: NotificationCenter.SessionDetails? = null
     private val configExpiryTask = Runnable {
         if (signedConfigExpiresAt > 0L &&
@@ -228,7 +229,7 @@ class FrankVpnService : VpnService() {
                             if (instance != null || starting) return@post
                             try {
                                 Log.i(TAG, "Session client validée : " + account.username)
-                                startTunnel(outboundJson, false, profileName)
+                                startTunnel(outboundJson, false, profileName, paidSubscriptionId = account.subscriptionId)
                             } catch (error: Throwable) {
                                 handleConnectionFailure(error, startId)
                             }
@@ -254,7 +255,7 @@ class FrankVpnService : VpnService() {
         showErrorNotification(error.message ?: error.javaClass.simpleName)
         stopSelf(startId)
     }
-    private fun startTunnel(outboundJson: String, isFreeAccess: Boolean, profileName: String, accessModeOverride: String? = null) {
+    private fun startTunnel(outboundJson: String, isFreeAccess: Boolean, profileName: String, accessModeOverride: String? = null, paidSubscriptionId: String? = null) {
 
         if (starting || instance != null) return
 
@@ -344,7 +345,9 @@ class FrankVpnService : VpnService() {
                 } else {
                     activeFreeVpnSession = false
                     activePaidVpnSession = true
-                    PaidUsageTelemetry.start(this, protocolType)
+                    activePaidSubscriptionId = paidSubscriptionId
+                    if (paidSubscriptionId.isNullOrBlank()) error("Identifiant d’abonnement absent : télémétrie payante refusée")
+                    PaidUsageTelemetry.start(this, protocolType, paidSubscriptionId)
                     ClientPresenceHeartbeat.start(this) {
                         Handler(Looper.getMainLooper()).post {
                             Log.e(TAG, "Session client révoquée : arrêt immédiat du tunnel")
@@ -682,6 +685,7 @@ class FrankVpnService : VpnService() {
         if (activePaidVpnSession) {
             PaidUsageTelemetry.stop(this)
             activePaidVpnSession = false
+            activePaidSubscriptionId = null
         }
 
         try {
