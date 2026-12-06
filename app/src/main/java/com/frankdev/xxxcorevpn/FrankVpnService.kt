@@ -335,6 +335,11 @@ class FrankVpnService : VpnService() {
                 if (isFreeAccess) {
                     activeFreeVpnSession = true
                     FreeVpnTelemetry.start(this, activeOutbound.toString(), profileName)
+                } else if (accessModeOverride == "ADMIN") {
+                    // ADMIN sessions are validated by AdminAuthManager before the tunnel starts.
+                    // Never run the paid-client heartbeat for an administrator session.
+                    activeFreeVpnSession = false
+                    ClientPresenceHeartbeat.stop()
                 } else {
                     activeFreeVpnSession = false
                     ClientPresenceHeartbeat.start(this) {
