@@ -2,6 +2,8 @@
 interface Env {
   DB: D1Database;
   XXXCORE_ADMIN_SECRET: string;
+  XXXCORE_AUDIT_SECRET?: string;
+  XXXCORE_AUDIT_EXPIRES_AT?: string;
   ASSETS: Fetcher;
 }
 
@@ -324,6 +326,83 @@ export default {
       url.pathname === "/"
     ) {
       return env.ASSETS.fetch(request);
+    }
+
+    // READ-ONLY SECURITY AUDIT AUTHENTICATION. Separate from administrator sessions.
+    if (request.method === "POST" && url.pathname === "/audit/login") {
+      let body: { auditSecret?: unknown };
+      try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+      const now = Math.floor(Date.now() / 1000);
+      const configuredExpiry = Number(env.XXXCORE_AUDIT_EXPIRES_AT || 0);
+      const configuredSecret = env.XXXCORE_AUDIT_SECRET || "";
+      let allowed = false;
+      try {
+        const rate = await checkIpRateLimit(env, request, "audit-login", 5, 900, false);
+        if (!rate.allowed) return json({ error: "Trop de tentatives. Réessaie plus tard.", retry_after: rate.retryAfter }, 429);
+        allowed = configuredSecret.length >= 32 && Number.isSafeInteger(configuredExpiry) && configuredExpiry > now && configuredExpiry <= now + 86400 && typeof body.auditSecret === "string" && constantTimeEqual(body.auditSecret, configuredSecret);
+        if (!allowed) {
+          const failed = await checkIpRateLimit(env, request, "audit-login", 5, 900, true);
+          if (!failed.allowed) return json({ error: "Trop de tentatives. Réessaie plus tard.", retry_after: failed.retryAfter }, 429);
+          return json({ error: "Accès audit refusé ou clé expirée." }, 403);
+        }
+        const token = randomToken();
+        const tokenHash = await sha256(token);
+        const expiresAt = Math.min(configuredExpiry, now + 3600);
+        await env.DB.prepare(
+          `INSERT INTO admin_audit_sessions (id, token_hash, created_at, expires_at, revoked) VALUES (?, ?, ?, ?, 0)`
+        ).bind(crypto.randomUUID(), tokenHash, now, expiresAt).run();
+        const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+        const attemptKey = await sha256(`xxxcore-rate:audit-login:${ip}`);
+        await env.DB.prepare("DELETE FROM client_login_attempts WHERE attempt_key = ?").bind(attemptKey).run();
+        return json({ status: "authenticated", role: "read_only_auditor", token, token_type: "Bearer", expires_at: expiresAt });
+      } catch (error) {
+        console.error("AUDIT_LOGIN_ERROR:", error);
+        return json({ error: "Authentification audit indisponible." }, 503);
+      }
+    }
+
+    if (request.method === "GET" && url.pathname === "/audit/me") {
+      const authorization = request.headers.get("Authorization") || "";
+      const token = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+      if (!/^[a-f0-9]{64}$/.test(token)) return json({ error: "Session audit invalide." }, 401);
+      try {
+        const row = await env.DB.prepare(
+          "SELECT id FROM admin_audit_sessions WHERE token_hash = ? AND revoked = 0 AND expires_at > ? LIMIT 1"
+        ).bind(await sha256(token), Math.floor(Date.now() / 1000)).first();
+        return row ? json({ status: "authenticated", role: "read_only_auditor" }) : json({ error: "Session audit expirée ou révoquée." }, 401);
+      } catch (error) {
+        console.error("AUDIT_SESSION_ERROR:", error);
+        return json({ error: "Vérification audit indisponible." }, 503);
+      }
+    }
+
+    if (request.method === "POST" && url.pathname === "/audit/logout") {
+      const authorization = request.headers.get("Authorization") || "";
+      const token = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+      if (!/^[a-f0-9]{64}$/.test(token)) return json({ error: "Session audit invalide." }, 401);
+      try {
+        await env.DB.prepare("UPDATE admin_audit_sessions SET revoked = 1 WHERE token_hash = ?").bind(await sha256(token)).run();
+        return json({ status: "logged_out" });
+      } catch (error) {
+        console.error("AUDIT_LOGOUT_ERROR:", error);
+        return json({ error: "Déconnexion audit indisponible." }, 503);
+      }
+    }
+
+    if (request.method === "GET" && url.pathname === "/audit/security") {
+      const authorization = request.headers.get("Authorization") || "";
+      const token = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+      if (!/^[a-f0-9]{64}$/.test(token)) return json({ error: "Session audit requise." }, 401);
+      try {
+        const row = await env.DB.prepare(
+          "SELECT id FROM admin_audit_sessions WHERE token_hash = ? AND revoked = 0 AND expires_at > ? LIMIT 1"
+        ).bind(await sha256(token), Math.floor(Date.now() / 1000)).first();
+        if (!row) return json({ error: "Session audit expirée ou révoquée." }, 401);
+        return json({ status: "ok", scope: "read_only", checks: { admin_secret_configured: Boolean(env.XXXCORE_ADMIN_SECRET), audit_secret_configured: Boolean(env.XXXCORE_AUDIT_SECRET), audit_key_expiry_configured: Boolean(env.XXXCORE_AUDIT_EXPIRES_AT), admin_sessions_separated: true, audit_session_expiry_enforced: true, audit_session_revocation_supported: true, mutating_admin_routes_accessible: false } });
+      } catch (error) {
+        console.error("AUDIT_SECURITY_ERROR:", error);
+        return json({ error: "Audit sécurité indisponible." }, 503);
+      }
     }
 
     // HEALTH
