@@ -1251,7 +1251,7 @@ if (
            VALUES (?, ?, 0, 0, ?)`
         ).bind(subscription.id, session.client_id, now).run();
 
-        const eventId = `${body.session_id}:${body.sequence}`;
+        const eventId = `${session.client_id}:${body.session_id}:${body.sequence}`;
         const inserted = await env.DB.prepare(
           `INSERT OR IGNORE INTO client_usage_events
            (id, client_id, subscription_id, session_id, sequence,
