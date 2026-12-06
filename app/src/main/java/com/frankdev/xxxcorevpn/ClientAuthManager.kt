@@ -23,7 +23,8 @@ data class ClientAuthAccount(
     val planName: String,
     val subscriptionExpiresAt: Long,
     val quotaBytes: Long,
-    val sessionExpiresAt: Long
+    val sessionExpiresAt: Long,
+    val subscriptionId: String = ""
 )
 
 class ClientAuthException(
@@ -131,7 +132,8 @@ object ClientAuthManager {
             planName = subscription.getString("plan_name"),
             subscriptionExpiresAt = subscriptionExpiresAt,
             quotaBytes = subscription.optLong("quota_bytes"),
-            sessionExpiresAt = expiresAt
+            sessionExpiresAt = expiresAt,
+            subscriptionId = subscription.optString("id")
         )
     }
 
@@ -172,7 +174,8 @@ object ClientAuthManager {
                 planName = subscription.getString("plan_name"),
                 subscriptionExpiresAt = subscriptionExpiresAt,
                 quotaBytes = subscription.optLong("quota_bytes"),
-                sessionExpiresAt = expiresAt
+                sessionExpiresAt = expiresAt,
+                subscriptionId = subscription.optString("id")
             )
         } catch (_: Exception) {
             // A malformed 2xx response is a server/protocol failure, not proof
