@@ -1013,11 +1013,11 @@ class MainActivity : Activity() {
 
         drawerLayout.addView(drawerBrand)
 
-        // FEATURE SHORTCUTS: compact icon-first tiles with labels underneath.
+        // COMMUNICATION SHORTCUTS: compact horizontal rows with labels beside icons.
         val communicationShortcuts = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(0, 4, 0, 14)
+            setPadding(0, 4, 0, 12)
         }
 
         fun addCommunicationShortcut(
@@ -1026,13 +1026,18 @@ class MainActivity : Activity() {
             tint: Int,
             onClick: () -> Unit
         ) {
-            val tile = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(8, 12, 8, 10)
+            val option = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(
+                    (14 * resources.displayMetrics.density).toInt(),
+                    0,
+                    (14 * resources.displayMetrics.density).toInt(),
+                    0
+                )
                 background = android.graphics.drawable.GradientDrawable().apply {
                     shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                    cornerRadius = 18f * resources.displayMetrics.density
+                    cornerRadius = 14f * resources.displayMetrics.density
                     setColor(android.graphics.Color.rgb(22, 27, 45))
                     setStroke(
                         (1.2f * resources.displayMetrics.density).toInt(),
@@ -1047,49 +1052,50 @@ class MainActivity : Activity() {
 
             val iconView = ImageView(this).apply {
                 setImageResource(iconRes)
-                setColorFilter(tint, android.graphics.PorterDuff.Mode.SRC_IN)
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = null
             }
-            tile.addView(iconView, LinearLayout.LayoutParams(
-                (38 * resources.displayMetrics.density).toInt(),
-                (38 * resources.displayMetrics.density).toInt()
+            option.addView(iconView, LinearLayout.LayoutParams(
+                (26 * resources.displayMetrics.density).toInt(),
+                (26 * resources.displayMetrics.density).toInt()
             ))
 
             val labelView = TextView(this).apply {
                 text = label
-                textSize = 12f
+                textSize = 14f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
+                gravity = Gravity.CENTER_VERTICAL
                 setTextColor(android.graphics.Color.WHITE)
-                maxLines = 2
-                setPadding(0, 7, 0, 0)
+                maxLines = 1
+                setPadding((12 * resources.displayMetrics.density).toInt(), 0, 0, 0)
             }
-            tile.addView(labelView, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+            option.addView(labelView, LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
             ))
 
-            communicationShortcuts.addView(tile, LinearLayout.LayoutParams(
-                0,
-                (94 * resources.displayMetrics.density).toInt(),
-                1f
+            communicationShortcuts.addView(option, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (54 * resources.displayMetrics.density).toInt()
             ).apply {
                 marginStart = (4 * resources.displayMetrics.density).toInt()
                 marginEnd = (4 * resources.displayMetrics.density).toInt()
+                topMargin = (4 * resources.displayMetrics.density).toInt()
+                bottomMargin = (4 * resources.displayMetrics.density).toInt()
             })
         }
 
         addCommunicationShortcut(
             "XXX-CORE Chat",
-            android.R.drawable.ic_dialog_email,
+            R.drawable.ic_xxxcore_chat,
             android.graphics.Color.rgb(0, 190, 255)
         ) {
             startActivity(Intent(this@MainActivity, ChatActivity::class.java))
         }
         addCommunicationShortcut(
             "Notification",
-            android.R.drawable.ic_dialog_info,
+            R.drawable.ic_xxxcore_notification,
             android.graphics.Color.rgb(190, 105, 255)
         ) {
             NotificationCenter.show(this@MainActivity)
