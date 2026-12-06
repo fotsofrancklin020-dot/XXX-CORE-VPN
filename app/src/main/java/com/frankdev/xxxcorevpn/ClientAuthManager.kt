@@ -181,6 +181,13 @@ object ClientAuthManager {
         }
     }
 
+    /** Sends one idempotent usage batch using the encrypted client credential. */
+    fun reportUsage(context: Context, body: JSONObject): JSONObject {
+        val token = loadToken(context)
+            ?: throw ClientAuthException(401, "Session client absente.")
+        return request("/client/usage/report", body, token)
+    }
+
     fun hasStoredToken(context: Context): Boolean {
         return loadToken(context) != null
     }
