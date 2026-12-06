@@ -223,10 +223,6 @@ object NotificationCenter {
                 setColor(Color.rgb(12, 10, 29))
                 setStroke(1, Color.rgb(75, 58, 125))
             })
-            dialog.findViewById<TextView>(android.R.id.alertTitle)?.apply {
-                setTextColor(Color.rgb(0, 210, 255))
-                typeface = Typeface.DEFAULT_BOLD
-            }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(Color.rgb(0, 210, 255))
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(Color.rgb(190, 120, 255))
         }
