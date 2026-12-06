@@ -1565,23 +1565,7 @@ class MainActivity : Activity() {
                     updateConnectionButton()
 
                 } else {
-                    vpnStartRequested = true
-                    vpnTrafficDetected = false
-                    currentUploadRate = 0L
-                    currentDownloadRate = 0L
-                    updateConnectionButton()
-                    status.text = "Demande de connexion VPN..."
-                    val vpnIntent =
-                        VpnService.prepare(this@MainActivity)
-
-                    if (vpnIntent != null) {
-                        startActivityForResult(
-                            vpnIntent,
-                            vpnRequestCode
-                        )
-                    } else {
-                        showVpnAuthorizationGranted()
-                    }
+                    verifyAccessAndPrepareVpn()
                 }
             }
         }
@@ -2295,6 +2279,64 @@ class MainActivity : Activity() {
     }
 
     // VPN AUTHORIZATION AND ENGINE START
+    /**
+     * Revalidates paid client access immediately before requesting VPN consent.
+     * FREE and administrator profiles keep their independent access paths.
+     */
+    private fun verifyAccessAndPrepareVpn() {
+        val isAdmin = intent.getBooleanExtra("from_admin", false)
+        val isFree = getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+            .getBoolean("free_mode", false)
+
+        fun prepareVpn() {
+            if (isFinishing || isDestroyed) return
+            vpnStartRequested = true
+            vpnTrafficDetected = false
+            currentUploadRate = 0L
+            currentDownloadRate = 0L
+            updateConnectionButton()
+            status.text = "Demande de connexion VPN..."
+            val vpnIntent = VpnService.prepare(this)
+            if (vpnIntent != null) {
+                startActivityForResult(vpnIntent, vpnRequestCode)
+            } else {
+                showVpnAuthorizationGranted()
+            }
+        }
+
+        if (isAdmin || isFree) {
+            prepareVpn()
+            return
+        }
+
+        vpnButton?.isEnabled = false
+        status.text = "Vérification de votre abonnement..."
+        Thread({
+            val valid = try {
+                ClientAuthManager.verifySession(applicationContext) != null
+            } catch (_: Exception) {
+                false
+            }
+
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                vpnButton?.isEnabled = true
+                if (valid) {
+                    prepareVpn()
+                } else {
+                    vpnStartRequested = false
+                    updateConnectionButton()
+                    status.text = "Session client invalide ou expirée"
+                    Toast.makeText(
+                        this,
+                        "Reconnecte-toi à ton compte client pour utiliser l'accès payant.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }, "xxx-core-paid-session-check").start()
+    }
+
     private fun showVpnAuthorizationGranted() {
 
         val prefs = getPreferences(MODE_PRIVATE)
