@@ -39,7 +39,8 @@ object NotificationCenter {
     fun createSessionDetails(
         outboundJson: String,
         requestedProfileName: String,
-        isFree: Boolean
+        isFree: Boolean,
+        accessModeOverride: String? = null
     ): SessionDetails {
         return try {
             val outbound = JSONObject(outboundJson)
@@ -59,7 +60,7 @@ object NotificationCenter {
             ).firstOrNull { it.isNotBlank() }?.take(64).orEmpty()
 
             SessionDetails(
-                accessMode = if (isFree) "FREE" else "PAID",
+                accessMode = accessModeOverride ?: if (isFree) "FREE" else "PAID",
                 profileName = requestedProfileName.trim().take(80).ifBlank { "Custom Profile" },
                 protocol = outbound.optString("type", "unknown")
                     .trim().uppercase(Locale.ROOT).take(32).ifBlank { "UNKNOWN" },
