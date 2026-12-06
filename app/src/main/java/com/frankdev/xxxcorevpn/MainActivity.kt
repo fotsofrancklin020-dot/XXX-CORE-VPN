@@ -2266,6 +2266,11 @@ class MainActivity : Activity() {
                     SecurePreferenceStore.getString(this@MainActivity, "imported_vmess_name", "Custom Profile")
                         ?: "Custom Profile"
                 )
+                putExtra(
+                    FrankVpnService.EXTRA_FREE_ACCESS,
+                    getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+                        .getBoolean("free_mode", false)
+                )
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
