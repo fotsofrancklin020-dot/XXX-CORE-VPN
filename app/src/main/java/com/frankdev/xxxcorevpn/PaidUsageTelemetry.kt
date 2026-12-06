@@ -158,6 +158,17 @@ object PaidUsageTelemetry {
         synchronized(lock) {
             enqueuePendingLocked(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
         }
+
+        // Resolve the currently authenticated subscription before draining.
+        // Old-account batches remain encrypted/local and are skipped, not sent
+        // with a different account's bearer token (which caused head-of-line blocking).
+        val account = try {
+            ClientAuthManager.verifySession(context)
+        } catch (error: Exception) {
+            Log.w(TAG, "Impossible de vérifier le compte pour synchroniser le quota", error)
+            return
+        } ?: return
+
         repeat(10) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val queue = try { JSONArray(prefs.getString(QUEUE, "[]") ?: "[]") }
@@ -166,18 +177,35 @@ object PaidUsageTelemetry {
                 return
             }
             if (queue.length() == 0) return
-            val batch = queue.optJSONObject(0) ?: return
+
+            // Find the first batch belonging to this exact subscription. Batches
+            // from a previous account/subscription stay queued for that account.
+            var batchIndex = -1
+            var batch: JSONObject? = null
+            for (index in 0 until queue.length()) {
+                val candidate = queue.optJSONObject(index) ?: continue
+                if (candidate.optString("subscription_id") == account.subscriptionId) {
+                    batchIndex = index
+                    batch = candidate
+                    break
+                }
+            }
+            if (batchIndex < 0 || batch == null) return
+
             try {
                 ClientAuthManager.reportUsage(context, batch)
                 synchronized(lock) {
                     val current = try { JSONArray(prefs.getString(QUEUE, "[]") ?: "[]") }
                     catch (_: Exception) { return }
-                    val first = current.optJSONObject(0) ?: return
-                    // Remove only the exact batch that was acknowledged by the server.
-                    if (first.optString("session_id") != batch.optString("session_id") ||
-                        first.optLong("sequence") != batch.optLong("sequence")) return
+                    val acknowledged = current.optJSONObject(batchIndex) ?: return
+                    // Remove only the exact batch acknowledged by the server.
+                    if (acknowledged.optString("session_id") != batch.optString("session_id") ||
+                        acknowledged.optLong("sequence") != batch.optLong("sequence") ||
+                        acknowledged.optString("subscription_id") != batch.optString("subscription_id")) return
                     val remaining = JSONArray()
-                    for (i in 1 until current.length()) remaining.put(current.get(i))
+                    for (index in 0 until current.length()) {
+                        if (index != batchIndex) remaining.put(current.get(index))
+                    }
                     check(prefs.edit().putString(QUEUE, remaining.toString()).commit())
                 }
             } catch (error: Exception) {
