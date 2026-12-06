@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS client_usage_events (
     download_bytes INTEGER NOT NULL CHECK (download_bytes >= 0),
     protocol TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    UNIQUE(session_id, sequence),
+    UNIQUE(client_id, session_id, sequence),
     FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
     FOREIGN KEY (subscription_id) REFERENCES client_subscriptions(id) ON DELETE CASCADE
 );
