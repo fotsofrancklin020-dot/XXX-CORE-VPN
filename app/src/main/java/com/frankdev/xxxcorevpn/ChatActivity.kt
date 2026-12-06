@@ -26,6 +26,19 @@ class ChatActivity : Activity() {
     private lateinit var scroll: ScrollView
     private var conversationId: String? = null
     private var showingInbox = false
+    private var messagePolling = false
+    private var messageRequestInFlight = false
+    private var messageListView: LinearLayout? = null
+    private var messageInputView: EditText? = null
+    private var lastRenderedMessages: List<ChatMessage>? = null
+    private val messageHandler = Handler(Looper.getMainLooper())
+    private val messageTask = object : Runnable {
+        override fun run() {
+            if (!messagePolling || isFinishing || conversationId == null) return
+            requestMessages()
+            messageHandler.postDelayed(this, 7_000L)
+        }
+    }
 
     private val presenceHandler = Handler(Looper.getMainLooper())
     private var presencePolling = false
@@ -261,59 +274,119 @@ class ChatActivity : Activity() {
     private fun messages() {
         showingInbox = false
         stopPresence()
+        stopMessagePolling()
+        lastRenderedMessages = null
         root.removeAllViews()
         title(t("conversation"))
-        button(t("back")) { inbox() }
-        val messageList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(messageList)
-        task({ ChatAuthManager.messages(this, conversationId ?: "") }) { items ->
-            messageList.removeAllViews()
-            items.forEach { item ->
-                val bubble = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(12), dp(9), dp(12), dp(9))
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(14).toFloat()
-                        setColor(if (item.sender == "FRANKDEV" || item.admin) Color.rgb(45, 37, 83) else Color.rgb(28, 48, 69))
-                        setStroke(dp(1), Color.rgb(68, 61, 110))
-                    }
-                }
-                bubble.addView(TextView(this).apply {
-                    text = if (item.admin) "FRANKDEV" else item.sender
-                    textSize = 10f
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(Color.rgb(0, 210, 255))
-                })
-                bubble.addView(TextView(this).apply {
-                    text = item.body
-                    textSize = 14f
-                    setTextColor(Color.WHITE)
-                    setPadding(0, dp(4), 0, dp(4))
-                })
-                bubble.addView(TextView(this).apply {
-                    text = if (item.createdAt > 0) java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(item.createdAt * 1000L)) else ""
-                    textSize = 10f
-                    gravity = Gravity.END
-                    setTextColor(Color.rgb(170, 165, 190))
-                })
-                val wrap = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = if (item.admin) Gravity.START else Gravity.END
-                    setPadding(0, dp(3), 0, dp(3))
-                    addView(bubble, LinearLayout.LayoutParams(
-                        (resources.displayMetrics.widthPixels * 0.76f).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
-                }
-                messageList.addView(wrap)
-            }
-            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        button(t("back")) {
+            stopMessagePolling()
+            conversationId = null
+            inbox()
         }
+        val messageList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        messageListView = messageList
+        root.addView(messageList)
         sectionLabel("VOTRE MESSAGE")
-        val input = EditText(this).apply { hint = t("write"); styleInput(this); minLines = 2; gravity = Gravity.TOP }
+        val input = EditText(this).apply {
+            hint = t("write")
+            styleInput(this)
+            minLines = 2
+            gravity = Gravity.TOP
+        }
+        messageInputView = input
         root.addView(input)
         button(t("send")) {
             val id = conversationId ?: return@button
             val body = input.text.toString().trim()
-            if (body.isNotEmpty()) task({ ChatAuthManager.send(this, id, body) }) { messages() }
+            if (body.isNotEmpty()) {
+                task({ ChatAuthManager.send(this, id, body) }) {
+                    input.setText("")
+                    requestMessages(forceRender = true)
+                }
+            }
+        }
+        requestMessages(forceRender = true)
+        startMessagePolling()
+    }
+
+    private fun startMessagePolling() {
+        if (conversationId == null || isFinishing) return
+        messagePolling = true
+        messageHandler.removeCallbacks(messageTask)
+        messageHandler.postDelayed(messageTask, 7_000L)
+    }
+
+    private fun stopMessagePolling() {
+        messagePolling = false
+        messageHandler.removeCallbacks(messageTask)
+    }
+
+    private fun requestMessages(forceRender: Boolean = false) {
+        val id = conversationId ?: return
+        if (messageRequestInFlight || isFinishing) return
+        messageRequestInFlight = true
+        executor.execute {
+            try {
+                val items = ChatAuthManager.messages(this@ChatActivity, id)
+                runOnUiThread {
+                    messageRequestInFlight = false
+                    if (isFinishing || conversationId != id || showingInbox) return@runOnUiThread
+                    if (forceRender || items != lastRenderedMessages) {
+                        val wasNearBottom = scroll.height + scroll.scrollY >=
+                            (scroll.getChildAt(0)?.height ?: 0) - dp(80)
+                        renderMessages(items)
+                        lastRenderedMessages = items.toList()
+                        if (forceRender || wasNearBottom) {
+                            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread { messageRequestInFlight = false }
+            }
+        }
+    }
+
+    private fun renderMessages(items: List<ChatMessage>) {
+        val messageList = messageListView ?: return
+        messageList.removeAllViews()
+        items.forEach { item ->
+            val bubble = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (item.sender == "FRANKDEV" || item.admin) Color.rgb(45, 37, 83) else Color.rgb(28, 48, 69))
+                    setStroke(dp(1), Color.rgb(68, 61, 110))
+                }
+            }
+            bubble.addView(TextView(this).apply {
+                text = if (item.admin) "FRANKDEV" else item.sender
+                textSize = 10f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.rgb(0, 210, 255))
+            })
+            bubble.addView(TextView(this).apply {
+                text = item.body
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(4), 0, dp(4))
+            })
+            bubble.addView(TextView(this).apply {
+                text = if (item.createdAt > 0) java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(item.createdAt * 1000L)) else ""
+                textSize = 10f
+                gravity = Gravity.END
+                setTextColor(Color.rgb(170, 165, 190))
+            })
+            val wrap = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = if (item.admin) Gravity.START else Gravity.END
+                setPadding(0, dp(3), 0, dp(3))
+                addView(bubble, LinearLayout.LayoutParams(
+                    (resources.displayMetrics.widthPixels * 0.76f).toInt(),
+                    LinearLayout.LayoutParams.WRAP_CONTENT))
+            }
+            messageList.addView(wrap)
         }
     }
 
@@ -334,15 +407,18 @@ class ChatActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (showingInbox) startPresence()
+        else if (conversationId != null) startMessagePolling()
     }
 
     override fun onStop() {
         stopPresence()
+        stopMessagePolling()
         super.onStop()
     }
 
     override fun onDestroy() {
         stopPresence()
+        stopMessagePolling()
         executor.shutdown()
         super.onDestroy()
     }
