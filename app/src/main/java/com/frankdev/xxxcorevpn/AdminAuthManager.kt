@@ -477,6 +477,14 @@ data class AdminChatMessage(
                 "Accept", "application/json"
             )
 
+            // Configure every header before opening the request body stream:
+            // outputStream may connect the socket immediately.
+            if (!token.isNullOrBlank()) {
+                connection.setRequestProperty(
+                    "Authorization", "Bearer $token"
+                )
+            }
+
             if (body != null) {
                 connection.setRequestProperty(
                     "Content-Type", "application/json"
@@ -488,12 +496,6 @@ data class AdminChatMessage(
                         body.toString().toByteArray(Charsets.UTF_8)
                     )
                 }
-            }
-
-            if (!token.isNullOrBlank()) {
-                connection.setRequestProperty(
-                    "Authorization", "Bearer $token"
-                )
             }
 
             val statusCode = connection.responseCode
