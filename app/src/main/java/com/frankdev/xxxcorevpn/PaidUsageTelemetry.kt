@@ -25,7 +25,6 @@ object PaidUsageTelemetry {
     private const val PENDING_SESSION = "pending_session_id"
     private const val PENDING_UPLOAD = "pending_upload"
     private const val PENDING_DOWNLOAD = "pending_download"
-    private const val MAX_QUEUED_BATCHES = 1000
 
     private val lock = Any()
     private val executor = Executors.newSingleThreadScheduledExecutor { task ->
@@ -102,20 +101,25 @@ object PaidUsageTelemetry {
 
         val queue = try { JSONArray(prefs.getString(QUEUE, "[]") ?: "[]") }
         catch (_: Exception) { JSONArray() }
-        if (queue.length() >= MAX_QUEUED_BATCHES) {
-            Log.e(TAG, "Usage queue full; retaining pending bytes locally")
-            return
-        }
-
-        val sequence = prefs.getLong(SEQUENCE, 0L) + 1L
+        var remainingUpload = upload
+        var remainingDownload = download
+        var sequence = prefs.getLong(SEQUENCE, 0L)
         val protocol = prefs.getString(PROTOCOL, "unknown") ?: "unknown"
-        val batch = JSONObject()
-            .put("session_id", sessionId)
-            .put("sequence", sequence)
-            .put("upload_bytes", upload)
-            .put("download_bytes", download)
-            .put("protocol", protocol)
-        queue.put(batch)
+        // Server accepts at most 1 GiB per batch. Split larger offline backlogs
+        // into immutable chunks while retaining a unique sequence per chunk.
+        while (remainingUpload > 0L || remainingDownload > 0L) {
+            val uploadChunk = remainingUpload.coerceAtMost(1073741824L)
+            val downloadChunk = remainingDownload.coerceAtMost(1073741824L - uploadChunk)
+            sequence += 1L
+            queue.put(JSONObject()
+                .put("session_id", sessionId)
+                .put("sequence", sequence)
+                .put("upload_bytes", uploadChunk)
+                .put("download_bytes", downloadChunk)
+                .put("protocol", protocol))
+            remainingUpload -= uploadChunk
+            remainingDownload -= downloadChunk
+        }
         check(prefs.edit()
             .putString(QUEUE, queue.toString())
             .putLong(SEQUENCE, sequence)
