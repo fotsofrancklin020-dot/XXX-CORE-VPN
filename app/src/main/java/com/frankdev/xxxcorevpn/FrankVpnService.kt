@@ -80,6 +80,7 @@ class FrankVpnService : VpnService() {
     private val expiryHandler = Handler(Looper.getMainLooper())
     @Volatile private var signedConfigExpiresAt = 0L
     @Volatile private var activeFreeVpnSession = false
+    @Volatile private var activePaidVpnSession = false
     @Volatile private var activeNotificationDetails: NotificationCenter.SessionDetails? = null
     private val configExpiryTask = Runnable {
         if (signedConfigExpiresAt > 0L &&
@@ -342,6 +343,8 @@ class FrankVpnService : VpnService() {
                     ClientPresenceHeartbeat.stop()
                 } else {
                     activeFreeVpnSession = false
+                    activePaidVpnSession = true
+                    PaidUsageTelemetry.start(this, protocolType)
                     ClientPresenceHeartbeat.start(this) {
                         Handler(Looper.getMainLooper()).post {
                             Log.e(TAG, "Session client révoquée : arrêt immédiat du tunnel")
@@ -422,8 +425,11 @@ class FrankVpnService : VpnService() {
         try {
             val snapshot = engine.status()
             if (snapshot.getTrafficAvailable()) {
-                val uploadTotal = (trafficBaseUpload + snapshot.getUplinkTotal()).coerceAtLeast(0L)
-                val downloadTotal = (trafficBaseDownload + snapshot.getDownlinkTotal()).coerceAtLeast(0L)
+                val engineUpload = snapshot.getUplinkTotal().coerceAtLeast(0L)
+                val engineDownload = snapshot.getDownlinkTotal().coerceAtLeast(0L)
+                if (activePaidVpnSession) PaidUsageTelemetry.record(this, engineUpload, engineDownload)
+                val uploadTotal = (trafficBaseUpload + engineUpload).coerceAtLeast(0L)
+                val downloadTotal = (trafficBaseDownload + engineDownload).coerceAtLeast(0L)
                 getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE).edit()
                     .putLong(PREF_TOTAL_UPLOAD, uploadTotal)
                     .putLong(PREF_TOTAL_DOWNLOAD, downloadTotal)
@@ -471,8 +477,11 @@ class FrankVpnService : VpnService() {
             try {
                 val snapshot = engine.status()
                 if (snapshot.getTrafficAvailable()) {
-                    val uploadTotal = (trafficBaseUpload + snapshot.getUplinkTotal()).coerceAtLeast(0L)
-                    val downloadTotal = (trafficBaseDownload + snapshot.getDownlinkTotal()).coerceAtLeast(0L)
+                    val engineUpload = snapshot.getUplinkTotal().coerceAtLeast(0L)
+                    val engineDownload = snapshot.getDownlinkTotal().coerceAtLeast(0L)
+                    if (activePaidVpnSession) PaidUsageTelemetry.record(this, engineUpload, engineDownload)
+                    val uploadTotal = (trafficBaseUpload + engineUpload).coerceAtLeast(0L)
+                    val downloadTotal = (trafficBaseDownload + engineDownload).coerceAtLeast(0L)
                     getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE).edit()
                         .putLong(PREF_TOTAL_UPLOAD, uploadTotal)
                         .putLong(PREF_TOTAL_DOWNLOAD, downloadTotal)
@@ -670,6 +679,10 @@ class FrankVpnService : VpnService() {
         activeLogSession = 0L
         broadcastVpnState("", false)
         stopTrafficMonitoring()
+        if (activePaidVpnSession) {
+            PaidUsageTelemetry.stop(this)
+            activePaidVpnSession = false
+        }
 
         try {
             Mobile.setLogSink(null)
