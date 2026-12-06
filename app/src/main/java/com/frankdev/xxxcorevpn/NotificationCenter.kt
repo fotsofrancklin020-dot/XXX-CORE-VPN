@@ -164,6 +164,15 @@ object NotificationCenter {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(4, 12, 12, 12)
         }
+        val titleView = TextView(context).apply {
+            text = "NOTIFICATIONS · XXX-CORE VPN"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(245, 242, 255))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(24, 18, 24, 14)
+            setBackgroundColor(Color.rgb(12, 10, 29))
+        }
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(16, 8, 16, 12)
@@ -199,9 +208,9 @@ object NotificationCenter {
             )
         }
 
-        panel.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        panel.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (context.resources.displayMetrics.density * 340).toInt()))
         val dialog = AlertDialog.Builder(context)
-            .setTitle("NOTIFICATIONS · XXX-CORE VPN")
+            .setCustomTitle(titleView)
             .setView(panel)
             .setPositiveButton("FERMER", null)
             .setNeutralButton("EFFACER") { _, _ ->
