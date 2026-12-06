@@ -584,9 +584,10 @@
                 <select id="quotaUnit" aria-label="Unité du quota">
                   <option value="MB">Mo</option>
                   <option value="GB" selected>Go</option>
+                  <option value="TB">To</option>
                 </select>
               </div>
-              <small>Saisis le volume en Mo ou Go. La conversion en octets est automatique.</small>
+              <small>Saisis le volume en Mo, Go ou To. La conversion en octets est automatique.</small>
             </div>
 
             <button id="saveSubscriptionBtn" type="submit">
@@ -1453,7 +1454,15 @@
           throw new Error("Le quota doit être un volume positif ou égal à zéro.");
         }
 
-        const quotaMultiplier = quotaUnit === "GB" ? (1024 ** 3) : (1024 ** 2);
+        const quotaMultipliers = {
+          MB: 1024 ** 2,
+          GB: 1024 ** 3,
+          TB: 1024 ** 4
+        };
+        const quotaMultiplier = quotaMultipliers[quotaUnit];
+        if (!quotaMultiplier) {
+          throw new Error("Unité de quota invalide.");
+        }
         const quotaBytes = quotaAmount === 0
           ? 0
           : Math.round(quotaAmount * quotaMultiplier);
