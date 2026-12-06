@@ -1203,6 +1203,7 @@ if (
         upload_bytes?: unknown;
         download_bytes?: unknown;
         protocol?: unknown;
+        subscription_id?: unknown;
       };
       try { body = await request.json(); }
       catch { return json({ error: "Invalid JSON" }, 400); }
@@ -1216,7 +1217,8 @@ if (
           (body.download_bytes as number) > 1073741824 ||
           (body.upload_bytes as number) + (body.download_bytes as number) > 1073741824 ||
           typeof body.protocol !== "string" || body.protocol.length > 32 ||
-          !/^[a-zA-Z0-9_-]+$/.test(body.protocol)) {
+          !/^[a-zA-Z0-9_-]+$/.test(body.protocol) ||
+          typeof body.subscription_id !== "string" || !uuidPattern.test(body.subscription_id)) {
         return json({ error: "Invalid usage report" }, 400);
       }
 
@@ -1244,6 +1246,9 @@ if (
           .first<{ id: string; quota_bytes: number }>();
 
         if (!subscription) return json({ error: "No active subscription" }, 403);
+        if (body.subscription_id !== subscription.id) {
+          return json({ error: "Subscription changed; reconnect to synchronize usage" }, 409);
+        }
 
         await env.DB.prepare(
           `INSERT OR IGNORE INTO client_subscription_usage
