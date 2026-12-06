@@ -1190,6 +1190,114 @@ if (
       }
     }
 
+    // AUTHENTICATED PAID VPN USAGE INGESTION
+    if (request.method === "POST" && url.pathname === "/client/usage/report") {
+      const authorization = request.headers.get("Authorization");
+      if (!authorization?.startsWith("Bearer ")) return json({ error: "Authentication required" }, 401);
+      const token = authorization.slice(7).trim();
+      if (!/^[a-f0-9]{64}$/.test(token)) return json({ error: "Invalid authentication token" }, 401);
+
+      let body: {
+        session_id?: unknown;
+        sequence?: unknown;
+        upload_bytes?: unknown;
+        download_bytes?: unknown;
+        protocol?: unknown;
+      };
+      try { body = await request.json(); }
+      catch { return json({ error: "Invalid JSON" }, 400); }
+
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      if (typeof body.session_id !== "string" || !uuidPattern.test(body.session_id) ||
+          !Number.isSafeInteger(body.sequence) || (body.sequence as number) < 1 ||
+          !Number.isSafeInteger(body.upload_bytes) || (body.upload_bytes as number) < 0 ||
+          !Number.isSafeInteger(body.download_bytes) || (body.download_bytes as number) < 0 ||
+          (body.upload_bytes as number) > 1073741824 ||
+          (body.download_bytes as number) > 1073741824 ||
+          (body.upload_bytes as number) + (body.download_bytes as number) > 1073741824 ||
+          typeof body.protocol !== "string" || body.protocol.length > 32 ||
+          !/^[a-zA-Z0-9_-]+$/.test(body.protocol)) {
+        return json({ error: "Invalid usage report" }, 400);
+      }
+
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        const tokenHash = await sha256(token);
+        const session = await env.DB.prepare(
+          `SELECT s.id AS session_id, s.client_id, c.active
+           FROM client_auth_sessions s
+           INNER JOIN clients c ON c.id = s.client_id
+           WHERE s.token_hash = ? AND s.revoked = 0 AND s.expires_at > ?
+           LIMIT 1`
+        ).bind(tokenHash, now).first<{ session_id: string; client_id: string; active: number }>();
+
+        if (!session) return json({ error: "Session expired or invalid" }, 401);
+        if (session.active !== 1) return json({ error: "Client account is disabled" }, 403);
+
+        const subscription = await env.DB.prepare(
+          `SELECT id, quota_bytes
+           FROM client_subscriptions
+           WHERE client_id = ? AND status = 'active'
+             AND starts_at <= ? AND expires_at > ?
+           ORDER BY created_at DESC LIMIT 1`
+        ).bind(session.client_id, now, now)
+          .first<{ id: string; quota_bytes: number }>();
+
+        if (!subscription) return json({ error: "No active subscription" }, 403);
+
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO client_subscription_usage
+           (subscription_id, client_id, upload_bytes, download_bytes, updated_at)
+           VALUES (?, ?, 0, 0, ?)`
+        ).bind(subscription.id, session.client_id, now).run();
+
+        const eventId = `${body.session_id}:${body.sequence}`;
+        const inserted = await env.DB.prepare(
+          `INSERT OR IGNORE INTO client_usage_events
+           (id, client_id, subscription_id, session_id, sequence,
+            upload_bytes, download_bytes, protocol, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          eventId, session.client_id, subscription.id, body.session_id,
+          body.sequence, body.upload_bytes, body.download_bytes, body.protocol, now
+        ).run();
+
+        const usage = await env.DB.prepare(
+          `SELECT upload_bytes, download_bytes
+           FROM client_subscription_usage WHERE subscription_id = ? LIMIT 1`
+        ).bind(subscription.id).first<{ upload_bytes: number; download_bytes: number }>();
+
+        const upload = usage?.upload_bytes ?? 0;
+        const download = usage?.download_bytes ?? 0;
+        const total = upload + download;
+        const unlimited = subscription.quota_bytes === 0;
+        const remaining = unlimited ? null : Math.max(0, subscription.quota_bytes - total);
+
+        await env.DB.prepare(
+          `UPDATE client_auth_sessions SET last_seen_at = ?
+           WHERE id = ? AND revoked = 0`
+        ).bind(now, session.session_id).run();
+
+        return json({
+          status: "accepted",
+          duplicate: inserted.meta.changes === 0,
+          usage: {
+            upload_bytes: upload,
+            download_bytes: download,
+            total_bytes: total,
+            quota_bytes: subscription.quota_bytes,
+            remaining_bytes: remaining,
+            unlimited,
+            exhausted: !unlimited && total >= subscription.quota_bytes,
+            percent: unlimited ? null : Math.min(100, Math.floor(total * 100 / Math.max(1, subscription.quota_bytes))),
+          },
+        });
+      } catch (error) {
+        console.error("CLIENT_USAGE_REPORT_ERROR:", error);
+        return json({ error: "Unable to record client usage" }, 500);
+      }
+    }
+
     // CLIENT USAGE - ANDROID
     if (
       request.method === "GET" &&
