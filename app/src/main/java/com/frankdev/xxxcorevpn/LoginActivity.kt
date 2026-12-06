@@ -598,17 +598,26 @@ class LoginActivity : Activity() {
                     return@execute
                 }
 
-                if (ClientAuthManager.hasStoredToken(this)) {
-                    val account = ClientAuthManager.verifySession(
-                        applicationContext
-                    )
-
-                    if (account != null) {
-                        getSharedPreferences("xxx_core_access", MODE_PRIVATE).edit()
-                            .putBoolean("free_mode", false).apply()
-                        runOnUiThread { openMainActivity() }
-                        return@execute
+                // A paid-session/network failure must never block a previously
+                // selected FREE profile. Paid access still requires server verification.
+                val clientAccount = try {
+                    if (ClientAuthManager.hasStoredToken(applicationContext)) {
+                        ClientAuthManager.verifySession(applicationContext)
+                    } else {
+                        null
                     }
+                } catch (clientError: Exception) {
+                    if (!freeMode) throw clientError
+                    null
+                }
+
+                if (clientAccount != null) {
+                    getSharedPreferences("xxx_core_access", MODE_PRIVATE).edit()
+                        .putBoolean("free_mode", false).apply()
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) openMainActivity()
+                    }
+                    return@execute
                 }
 
                 runOnUiThread {
