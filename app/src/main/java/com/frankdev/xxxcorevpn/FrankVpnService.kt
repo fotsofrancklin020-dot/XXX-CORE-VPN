@@ -19,6 +19,8 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import java.io.File
 import java.net.InetAddress
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.math.BigInteger
 import org.json.JSONArray
 import org.json.JSONObject
@@ -767,11 +769,12 @@ class FrankVpnService : VpnService() {
         if (dnsMode == Mobile.DNSModeHijack && dnsServers.isEmpty()) {
             error("DNS hijack activé mais aucun serveur DNS n'est configuré")
         }
-        dnsServers.forEach { server ->
-            require(server.isNotBlank()) { "Adresse de serveur DNS vide" }
-            builder.addDnsServer(server)
+        val validatedDnsServers = dnsServers.map { server ->
+            parseDnsIpLiteral(server)
+                ?: error("Adresse DNS invalide ou non IP : ${server.take(64)}")
         }
-        Log.i(TAG, "DNS TUN · mode=$dnsMode · serveurs ajoutés=${dnsServers.size}")
+        validatedDnsServers.forEach { builder.addDnsServer(it) }
+        Log.i(TAG, "DNS TUN · mode=$dnsMode · reçus=${dnsServers.size} · validés/ajoutés=${validatedDnsServers.size}")
 
         val autoRoute = options.getAutoRoute()
         var receivedIpv4Routes = 0
@@ -895,6 +898,38 @@ class FrankVpnService : VpnService() {
             "TUN établi · routes ajoutées IPv4=$addedIpv4Routes · IPv6=$addedIpv6Routes · DNS=${dnsServers.size}"
         )
         return tun.fd
+    }
+
+    /**
+     * Accepte uniquement des adresses IP littérales. Ne jamais appeler getByName
+     * sur un nom d'hôte ici : cela pourrait déclencher une résolution DNS avant
+     * que le tunnel soit établi et créer une dépendance/boucle DNS.
+     */
+    private fun parseDnsIpLiteral(value: String): String? {
+        val candidate = value.trim()
+        if (candidate.isEmpty() || candidate != value || candidate.contains('%') ||
+            candidate.startsWith("[") || candidate.endsWith("]")
+        ) return null
+
+        return try {
+            if (candidate.contains(':')) {
+                if (!candidate.matches(Regex("[0-9a-fA-F:.]+"))) return null
+                val parsed = InetAddress.getByName(candidate)
+                if (parsed !is Inet6Address) return null
+                parsed.hostAddress.substringBefore('%')
+            } else {
+                val parts = candidate.split('.')
+                if (parts.size != 4 || parts.any {
+                    it.isEmpty() || it.length > 3 || !it.all(Char::isDigit) ||
+                        (it.length > 1 && it.startsWith('0')) || it.toIntOrNull() !in 0..255
+                }) return null
+                val parsed = InetAddress.getByName(candidate)
+                if (parsed !is Inet4Address) return null
+                parsed.hostAddress
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun validateTunRoute(route: TunRoute, maxPrefix: Int) {
