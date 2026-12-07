@@ -1175,6 +1175,7 @@ class MainActivity : Activity() {
 
                 setOnClickListener {
                     when (label) {
+                        "V2ray Settings" -> showManualVmessDialog()
                         "Import Config" -> showImportOptionsDialog()
 
                         "Notifications" -> NotificationCenter.show(this@MainActivity)
@@ -1898,6 +1899,146 @@ class MainActivity : Activity() {
             return
         }
         returnToPreviousSection()
+    }
+
+    // MANUAL VMESS CONFIGURATION
+    private fun showManualVmessDialog() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 12, 24, 12)
+        }
+        val scroll = ScrollView(this).apply {
+            addView(panel)
+            isFillViewport = true
+        }
+
+        fun addField(label: String, hintText: String, inputTypeValue: Int = InputType.TYPE_CLASS_TEXT): EditText {
+            panel.addView(TextView(this).apply {
+                text = label
+                textSize = 13f
+                setPadding(0, 10, 0, 4)
+            })
+            return EditText(this).apply {
+                hint = hintText
+                inputType = inputTypeValue
+                setSingleLine(true)
+                panel.addView(this)
+            }
+        }
+
+        val serverInput = addField("Adresse du serveur", "IP ou nom d'hôte")
+        val portInput = addField("Port", "Ex. 443", InputType.TYPE_CLASS_NUMBER)
+        val uuidInput = addField("UUID", "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")
+        val alterIdInput = addField("Alter ID", "0", InputType.TYPE_CLASS_NUMBER)
+        val securityInput = addField("Chiffrement VMess", "auto", InputType.TYPE_CLASS_TEXT).apply {
+            setText("auto")
+        }
+        val transportInput = addField("Transport", "tcp, ws, http, grpc ou httpupgrade").apply {
+            setText("tcp")
+        }
+        val hostInput = addField("Host HTTP (facultatif)", "Ex. example.com")
+        val pathInput = addField("Path (facultatif)", "Ex. /websocket")
+        val sniInput = addField("SNI (facultatif)", "Nom TLS")
+        val alpnInput = addField("ALPN (facultatif)", "Ex. h2,http/1.1")
+        val tlsCheck = CheckBox(this).apply {
+            text = "Activer TLS"
+            isChecked = false
+            panel.addView(this)
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("CONFIGURATION MANUELLE · VMESS")
+            .setView(scroll)
+            .setPositiveButton("ENREGISTRER", null)
+            .setNegativeButton("ANNULER", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    val server = serverInput.text.toString().trim()
+                    val port = portInput.text.toString().trim().toIntOrNull()
+                        ?: throw IllegalArgumentException("Port invalide.")
+                    val uuid = uuidInput.text.toString().trim()
+                    val alterId = alterIdInput.text.toString().trim().ifBlank { "0" }.toIntOrNull()
+                        ?: throw IllegalArgumentException("Alter ID invalide.")
+                    val security = securityInput.text.toString().trim().lowercase().ifBlank { "auto" }
+                    val transport = transportInput.text.toString().trim().lowercase().ifBlank { "tcp" }
+                    val host = hostInput.text.toString().trim()
+                    val path = pathInput.text.toString().trim()
+                    val sni = sniInput.text.toString().trim()
+                    val alpn = alpnInput.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() }
+
+                    require(server.isNotBlank() && !server.any { it.isWhitespace() } && !server.contains("://")) {
+                        "Adresse serveur invalide."
+                    }
+                    require(port in 1..65535) { "Port hors limites (1–65535)." }
+                    require(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$").matches(uuid)) {
+                        "UUID invalide."
+                    }
+                    require(alterId >= 0) { "Alter ID invalide." }
+                    require(security in setOf("auto", "none", "zero", "aes-128-gcm", "chacha20-poly1305", "aes-128-cfb")) {
+                        "Chiffrement VMess non pris en charge."
+                    }
+                    require(transport in setOf("tcp", "raw", "ws", "http", "grpc", "httpupgrade")) {
+                        "Transport non pris en charge."
+                    }
+                    require(!tlsCheck.isChecked || transport != "quic") {
+                        "QUIC n'est pas proposé par ce formulaire VMess."
+                    }
+
+                    val outbound = JSONObject()
+                        .put("type", "vmess")
+                        .put("tag", "vmess-proxy")
+                        .put("server", server)
+                        .put("server_port", port)
+                        .put("uuid", uuid)
+
+                    if (security != "auto") outbound.put("security", security)
+                    if (alterId > 0) outbound.put("alter_id", alterId)
+
+                    if (tlsCheck.isChecked) {
+                        val tls = JSONObject().put("enabled", true)
+                        if (sni.isNotBlank()) tls.put("server_name", sni)
+                        if (alpn.isNotEmpty()) tls.put("alpn", org.json.JSONArray(alpn))
+                        outbound.put("tls", tls)
+                    }
+
+                    when (transport) {
+                        "tcp", "raw" -> Unit
+                        "ws", "httpupgrade" -> {
+                            val transportJson = JSONObject().put("type", if (transport == "raw") "tcp" else transport)
+                            if (path.isNotBlank()) transportJson.put("path", path)
+                            if (host.isNotBlank()) transportJson.put("headers", JSONObject().put("Host", host))
+                            outbound.put("transport", transportJson)
+                        }
+                        "http" -> {
+                            val transportJson = JSONObject().put("type", "http")
+                            if (host.isNotBlank()) transportJson.put("host", org.json.JSONArray(listOf(host)))
+                            if (path.isNotBlank()) transportJson.put("path", path)
+                            outbound.put("transport", transportJson)
+                        }
+                        "grpc" -> {
+                            val transportJson = JSONObject().put("type", "grpc")
+                            if (path.isNotBlank()) transportJson.put("service_name", path.trim('/'))
+                            outbound.put("transport", transportJson)
+                        }
+                    }
+
+                    SecurePreferenceStore.putString(this, "imported_vmess_outbound", outbound.toString(2))
+                    val profileName = "$server:$port"
+                    SecurePreferenceStore.putString(this, "imported_vmess_name", profileName)
+                    clearSignedXxxCoreMetadataAfterManualImport()
+                    refreshServerCard()
+
+                    Toast.makeText(this, "Profil VMess enregistré. Tu peux maintenant te connecter.", Toast.LENGTH_LONG).show()
+                    dialog.dismiss()
+                } catch (error: Exception) {
+                    Toast.makeText(this, error.message ?: "Configuration VMess invalide.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
     }
 
     // IMPORT CONFIG OPTIONS
