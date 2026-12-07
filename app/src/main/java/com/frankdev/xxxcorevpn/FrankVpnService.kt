@@ -770,7 +770,7 @@ class FrankVpnService : VpnService() {
             error("DNS hijack activé mais aucun serveur DNS n'est configuré")
         }
         val validatedDnsServers = dnsServers.map { server ->
-            parseDnsIpLiteral(server)
+            parseIpLiteral(server)
                 ?: error("Adresse DNS invalide ou non IP : ${server.take(64)}")
         }
         validatedDnsServers.forEach { builder.addDnsServer(it) }
@@ -905,7 +905,7 @@ class FrankVpnService : VpnService() {
      * sur un nom d'hôte ici : cela pourrait déclencher une résolution DNS avant
      * que le tunnel soit établi et créer une dépendance/boucle DNS.
      */
-    private fun parseDnsIpLiteral(value: String): String? {
+    private fun parseIpLiteral(value: String): String? {
         val candidate = value.trim()
         if (candidate.isEmpty() || candidate != value || candidate.contains('%') ||
             candidate.startsWith("[") || candidate.endsWith("]")
@@ -933,8 +933,11 @@ class FrankVpnService : VpnService() {
     }
 
     private fun validateTunRoute(route: TunRoute, maxPrefix: Int) {
-        require(route.address.isNotBlank()) { "Adresse de route vide" }
         require(route.prefix in 0..maxPrefix) { "Préfixe de route invalide" }
+        val parsedAddress = parseIpLiteral(route.address)
+            ?: error("Adresse de route non IP ou invalide")
+        val addressBits = if (parsedAddress.contains(':')) 128 else 32
+        require(addressBits == maxPrefix) { "Famille IPv4/IPv6 incompatible avec la route" }
     }
 
     private fun isRouteFullyExcluded(route: TunRoute, exclusions: List<TunRoute>): Boolean {
