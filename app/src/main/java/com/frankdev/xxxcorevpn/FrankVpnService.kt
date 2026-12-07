@@ -19,6 +19,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import java.io.File
 import java.net.InetAddress
+import java.math.BigInteger
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -902,15 +903,38 @@ class FrankVpnService : VpnService() {
     }
 
     private fun isRouteFullyExcluded(route: TunRoute, exclusions: List<TunRoute>): Boolean {
-        val routeAddress = InetAddress.getByName(route.address)
-        return exclusions.any { exclusion ->
-            if (exclusion.prefix > route.prefix) false
-            else {
-                val exclusionAddress = InetAddress.getByName(exclusion.address)
-                exclusionAddress.address.size == routeAddress.address.size &&
-                    IpPrefix(exclusionAddress, exclusion.prefix).contains(routeAddress)
-            }
+        val routeAddress = InetAddress.getByName(route.address).address
+        val totalBits = routeAddress.size * 8
+        if (route.prefix !in 0..totalBits) return false
+
+        fun range(addressBytes: ByteArray, prefix: Int): Pair<BigInteger, BigInteger> {
+            val value = BigInteger(1, addressBytes)
+            val hostBits = addressBytes.size * 8 - prefix
+            val start = value.shiftRight(hostBits).shiftLeft(hostBits)
+            val end = start.add(BigInteger.ONE.shiftLeft(hostBits)).subtract(BigInteger.ONE)
+            return start to end
         }
+
+        val (routeStart, routeEnd) = range(routeAddress, route.prefix)
+        val coveredRanges = exclusions.mapNotNull { exclusion ->
+            val bytes = InetAddress.getByName(exclusion.address).address
+            if (bytes.size != routeAddress.size || exclusion.prefix !in 0..totalBits) {
+                null
+            } else {
+                val (start, end) = range(bytes, exclusion.prefix)
+                val clippedStart = start.max(routeStart)
+                val clippedEnd = end.min(routeEnd)
+                if (clippedStart <= clippedEnd) clippedStart to clippedEnd else null
+            }
+        }.sortedBy { it.first }
+
+        var cursor = routeStart
+        for ((start, end) in coveredRanges) {
+            if (start > cursor) return false
+            if (end >= cursor) cursor = end.add(BigInteger.ONE)
+            if (cursor > routeEnd) return true
+        }
+        return cursor > routeEnd
     }
 
     fun closeTun() {
