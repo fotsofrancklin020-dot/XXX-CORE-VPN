@@ -27,10 +27,8 @@ class XxxHevTun2Socks(
             require(address == "127.0.0.1" || address == "::1") {
                 "Le relais SOCKS5 doit rester local pour éviter les boucles VPN"
             }
-            require(port in 1..65535) { "Port SOCKS5 invalide" }
-            require((username == null) == (password == null)) {
-                "Identifiant et mot de passe SOCKS5 doivent être fournis ensemble"
-            }
+            require(port in 1..65535)
+            require((username == null) == (password == null))
         }
     }
 
@@ -67,7 +65,8 @@ class XxxHevTun2Socks(
             }
             configFile = file
             started = true
-            Log.i(TAG, "Hev tun2socks 2.20.0 démarré; SOCKS5 local=\${socks5.address}:\${socks5.port}")
+            Log.i(TAG, "Hev tun2socks 2.20.0 démarré; SOCKS5 local=" +
+                socks5.address + ":" + socks5.port)
             return true
         }
     }
@@ -107,21 +106,21 @@ class XxxHevTun2Socks(
         val lines = mutableListOf(
             "tunnel:",
             "  name: tun0",
-            "  mtu: \${engineConfig.mtu}",
-            "  ipv4: \${yaml(engineConfig.ipv4Address)}"
+            "  mtu: " + engineConfig.mtu,
+            "  ipv4: " + yaml(engineConfig.ipv4Address)
         )
-        engineConfig.ipv6Address?.let { lines += "  ipv6: \${yaml(it)}" }
+        engineConfig.ipv6Address?.let { lines += "  ipv6: " + yaml(it) }
         lines += listOf(
             "",
             "socks5:",
-            "  address: \${yaml(socks5.address)}",
-            "  port: \${socks5.port}",
-            "  udp: \${yaml(socks5.udpMode.yamlValue)}"
+            "  address: " + yaml(socks5.address),
+            "  port: " + socks5.port,
+            "  udp: " + yaml(socks5.udpMode.yamlValue)
         )
-        socks5.username?.let { lines += "  username: \${yaml(it)}" }
-        socks5.password?.let { lines += "  password: \${yaml(it)}" }
+        socks5.username?.let { lines += "  username: " + yaml(it) }
+        socks5.password?.let { lines += "  password: " + yaml(it) }
         try {
-            file.writeText(lines.joinToString(separator = "\\n", postfix = "\\n"), Charsets.UTF_8)
+            file.writeText(lines.joinToString(separator = "\n", postfix = "\n"), Charsets.UTF_8)
         } catch (error: Exception) {
             file.delete()
             throw IOException("Impossible d'écrire la configuration Hev", error)
@@ -130,8 +129,8 @@ class XxxHevTun2Socks(
     }
 
     private fun yaml(value: String): String =
-        "\\"" + value.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\\"")
-            .replace("\\n", "\\\\n").replace("\\r", "\\\\r") + "\\""
+        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
+            .replace("\n", "\\n").replace("\r", "\\r") + "\""
 
     companion object {
         private const val TAG = "XXX-CORE-HEV"
