@@ -291,15 +291,31 @@ class AndroidPlatform(
                         else -> 3
                     }
 
+                    // IFF_UP / IFF_RUNNING describe the OS interface state,
+                    // not whether Android currently advertises Internet capability.
+                    // A captive-portal or restricted network can still be a live
+                    // transport for the VPN engine and must not be marked DOWN.
                     var flags = 0
 
-                    if (capabilities.hasCapability(
-                            NetworkCapabilities.NET_CAPABILITY_INTERNET
-                        )
-                    ) {
-                        flags = flags or OsConstants.IFF_UP
-                        flags = flags or OsConstants.IFF_RUNNING
+                    val interfaceUp = try {
+                        javaInterface.isUp
+                    } catch (_: Exception) {
+                        false
                     }
+                    val interfaceRunning = try {
+                        javaInterface.isRunning
+                    } catch (_: Exception) {
+                        false
+                    }
+
+                    if (interfaceUp) flags = flags or OsConstants.IFF_UP
+                    if (interfaceRunning) flags = flags or OsConstants.IFF_RUNNING
+
+                    Log.d(
+                        TAG,
+                        "État interface · $name · up=$interfaceUp · running=$interfaceRunning" +
+                            " · internetCapability=${capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)}"
+                    )
 
                     if (javaInterface.isLoopback) {
                         flags = flags or OsConstants.IFF_LOOPBACK
