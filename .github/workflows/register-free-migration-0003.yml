@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   register-free-migration:
-    name: Sauvegarder puis régulariser uniquement 0003
+    name: Contrôler puis régulariser uniquement 0003
     runs-on: ubuntu-latest
 
     steps:
@@ -55,8 +55,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-      # Wrangler capture automatiquement une sauvegarde D1 lors de migrations apply.
-      # Ne pas exporter les données clients dans les artefacts GitHub Actions.
+      # Wrangler captures a D1 backup after applying migrations; this is not a pre-change backup.
+      # Never export production customer data into GitHub Actions artifacts.
 
       - name: Appliquer uniquement la migration 0003
         run: >
