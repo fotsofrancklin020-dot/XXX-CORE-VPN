@@ -55,24 +55,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-      - name: Sauvegarder D1 avant régularisation
-        run: >
-          npx --yes wrangler@4 d1 export xxxcore-database
-          --remote
-          --output=./xxxcore-database-before-free-0003.sql
-          --skip-confirmation
-          --config wrangler.jsonc
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-
-      - name: Archiver temporairement la sauvegarde D1
-        uses: actions/upload-artifact@v4
-        with:
-          name: XXX-CORE-VPN-D1-Before-FREE-0003
-          path: xxxcore-database-before-free-0003.sql
-          retention-days: 1
-          if-no-files-found: error
+      # Wrangler capture automatiquement une sauvegarde D1 lors de migrations apply.
+      # Ne pas exporter les données clients dans les artefacts GitHub Actions.
 
       - name: Appliquer uniquement la migration 0003
         run: >
