@@ -43,14 +43,17 @@ jobs:
           test "$(find migrations-free-repair -maxdepth 1 -type f -name '*.sql' | wc -l)" -eq 1
           test -f migrations-free-repair/0003_free_vpn_telemetry.sql
 
-      - name: Vérifier les migrations en attente avant toute écriture
+      - name: Vérifier directement l'historique D1 avant toute écriture
         run: |
           set -euo pipefail
-          npx --yes wrangler@4 d1 migrations list xxxcore-database --remote --config wrangler.free-repair.jsonc | tee /tmp/d1-pending.txt
-          grep -Fq "0003_free_vpn_telemetry" /tmp/d1-pending.txt
-          pending_count="$(grep -Ec '000[0-9]_[A-Za-z0-9_-]+' /tmp/d1-pending.txt || true)"
-          test "$pending_count" -eq 1
-          echo "Contrôle validé : seule la migration FREE 0003 est en attente."
+          status="$(npx --yes wrangler@4 d1 execute xxxcore-database --remote --config wrangler.free-repair.jsonc --command "SELECT CASE WHEN EXISTS (SELECT 1 FROM d1_migrations WHERE name = '0003_free_vpn_telemetry.sql') THEN 'APPLIED' ELSE 'PENDING' END AS migration_status;")"
+          printf '%s\\n' "$status"
+          if ! printf '%s\\n' "$status" | grep -Fq "PENDING"; then
+            echo "ARRÊT : 0003 n'est pas explicitement identifiée comme absente de l'historique D1."
+            exit 1
+          fi
+          echo "Contrôle validé : 0003 est absente de l'historique."
+
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -67,16 +70,16 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-      - name: Vérifier que la migration 0003 est enregistrée
+      - name: Vérifier directement l'enregistrement de 0003 dans D1
         run: |
           set -euo pipefail
-          remaining="$(npx --yes wrangler@4 d1 migrations list xxxcore-database --remote --config wrangler.free-repair.jsonc)"
-          printf '%s\n' "$remaining"
-          if printf '%s\n' "$remaining" | grep -Fq "0003_free_vpn_telemetry"; then
-            echo "ERREUR : 0003 apparaît toujours en attente."
+          status="$(npx --yes wrangler@4 d1 execute xxxcore-database --remote --config wrangler.free-repair.jsonc --command "SELECT CASE WHEN EXISTS (SELECT 1 FROM d1_migrations WHERE name = '0003_free_vpn_telemetry.sql') THEN 'APPLIED' ELSE 'PENDING' END AS migration_status;")"
+          printf '%s\\n' "$status"
+          if ! printf '%s\\n' "$status" | grep -Fq "APPLIED"; then
+            echo "ERREUR : 0003 n'est pas confirmée dans l'historique D1."
             exit 1
           fi
-          echo "Vérification terminée : aucune migration du répertoire isolé ne reste en attente."
+          echo "Succès : 0003 est enregistrée dans d1_migrations."
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
