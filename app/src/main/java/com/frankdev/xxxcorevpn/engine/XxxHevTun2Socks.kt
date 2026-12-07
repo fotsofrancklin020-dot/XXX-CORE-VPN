@@ -119,6 +119,7 @@ class XxxHevTun2Socks(
         )
         socks5.username?.let { lines += "  username: " + yaml(it) }
         socks5.password?.let { lines += "  password: " + yaml(it) }
+
         try {
             file.writeText(lines.joinToString(separator = "\n", postfix = "\n"), Charsets.UTF_8)
         } catch (error: Exception) {
@@ -129,8 +130,10 @@ class XxxHevTun2Socks(
     }
 
     private fun yaml(value: String): String =
-        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
-            .replace("\n", "\\n").replace("\r", "\\r") + "\""
+        "\"" + value.replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r") + "\""
 
     companion object {
         private const val TAG = "XXX-CORE-HEV"
