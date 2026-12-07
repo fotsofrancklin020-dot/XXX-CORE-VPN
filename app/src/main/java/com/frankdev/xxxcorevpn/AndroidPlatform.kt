@@ -45,8 +45,10 @@ class AndroidPlatform(
 
     override fun autoDetectInterfaceControl(fd: Int) {
         if (!vpnService.protect(fd)) {
-            error("Unable to protect network socket")
+            Log.e(TAG, "Socket moteur non protégé · risque de boucle de routage")
+            error("Impossible de protéger le socket réseau du moteur VPN")
         }
+        Log.d(TAG, "Socket réseau du moteur protégé contre le retour dans le TUN")
     }
 
     override fun openTun(options: TunOptions): Int {
@@ -103,14 +105,16 @@ class AndroidPlatform(
         val callback = object : ConnectivityManager.NetworkCallback() {
 
             override fun onAvailable(network: Network) {
+                Log.i(TAG, "Réseau Android disponible")
                 updateDefaultInterface(listener, network)
             }
 
             override fun onLost(network: Network) {
+                Log.w(TAG, "Réseau Android perdu")
                 val activeNetwork = connectivity.activeNetwork
-                if (activeNetwork != null) {
-                    updateDefaultInterface(listener, activeNetwork)
-                } else {
+                if (activeNetwork != null) updateDefaultInterface(listener, activeNetwork)
+                else {
+                    Log.w(TAG, "Aucun réseau par défaut disponible")
                     listener.updateDefaultInterface("", -1, false, false)
                 }
             }
@@ -160,11 +164,24 @@ class AndroidPlatform(
     ) {
         try {
             val properties = connectivity.getLinkProperties(network)
-                ?: return
+                ?: run {
+                    Log.w(TAG, "Propriétés du réseau indisponibles")
+                    listener.updateDefaultInterface("", -1, false, false)
+                    return
+                }
 
-            val name = properties.interfaceName ?: return
+            val name = properties.interfaceName
+                ?: run {
+                    Log.w(TAG, "Interface réseau sans nom")
+                    listener.updateDefaultInterface("", -1, false, false)
+                    return
+                }
             val javaInterface = JavaNetworkInterface.getByName(name)
-                ?: return
+                ?: run {
+                    Log.w(TAG, "Interface réseau Android introuvable")
+                    listener.updateDefaultInterface("", -1, false, false)
+                    return
+                }
 
             val capabilities =
                 connectivity.getNetworkCapabilities(network)
@@ -175,13 +192,15 @@ class AndroidPlatform(
                 NetworkCapabilities.NET_CAPABILITY_NOT_METERED
             ) != true
 
-            listener.updateDefaultInterface(
-                name,
-                javaInterface.index,
-                metered,
-                false
+            val defaultRouteCount = properties.routes.count { it.destination.prefixLength == 0 }
+            Log.i(
+                TAG,
+                "Interface réseau mise à jour · $name · DNS=${properties.dnsServers.size}" +
+                    " · routes par défaut=$defaultRouteCount · metered=$metered"
             )
-        } catch (_: Exception) {
+            listener.updateDefaultInterface(name, javaInterface.index, metered, false)
+        } catch (error: Exception) {
+            Log.w(TAG, "Impossible d'actualiser l'interface réseau par défaut", error)
             listener.updateDefaultInterface("", -1, false, false)
         }
     }

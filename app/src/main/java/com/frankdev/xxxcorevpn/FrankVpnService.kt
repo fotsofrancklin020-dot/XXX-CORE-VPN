@@ -741,138 +741,176 @@ class FrankVpnService : VpnService() {
     }
 
     fun openTun(options: TunOptions): Int {
-
-        Log.i(TAG, "Création de l'interface TUN demandée")
-
-        if (prepare(this) != null) {
-            error("VPN permission not granted")
-        }
-
+        Log.i(TAG, "Création TUN · Android ${Build.VERSION.SDK_INT}")
+        if (prepare(this) != null) error("Autorisation VPN non accordée")
         showForegroundNotification("Création de l'interface VPN...")
 
-        val builder = Builder()
-            .setSession("XXX-CORE VPN")
-            .setMtu(options.getMTU())
-
-        options.getInet4Address().forEach {
-            builder.addAddress(it.address(), it.prefix())
+        val interfaceIpv4 = options.getInet4Address().toTunRoutes()
+        val interfaceIpv6 = options.getInet6Address().toTunRoutes()
+        require(interfaceIpv4.isNotEmpty() || interfaceIpv6.isNotEmpty()) {
+            "Aucune adresse IPv4 ou IPv6 disponible pour l'interface TUN"
         }
 
-        options.getInet6Address().forEach {
-            builder.addAddress(it.address(), it.prefix())
+        val builder = Builder().setSession("XXX-CORE VPN").setMtu(options.getMTU())
+        var addedIpv4Addresses = 0
+        var addedIpv6Addresses = 0
+        interfaceIpv4.forEach { builder.addAddress(it.address, it.prefix); addedIpv4Addresses++ }
+        interfaceIpv6.forEach { builder.addAddress(it.address, it.prefix); addedIpv6Addresses++ }
+        Log.i(TAG, "Adresses TUN ajoutées · IPv4=$addedIpv4Addresses · IPv6=$addedIpv6Addresses")
+
+        val dnsMode = options.getDNSMode().value
+        val dnsServers = if (dnsMode != Mobile.DNSModeDisabled) {
+            options.getDNSServerAddress().toList()
+        } else emptyList()
+
+        if (dnsMode == Mobile.DNSModeHijack && dnsServers.isEmpty()) {
+            error("DNS hijack activé mais aucun serveur DNS n'est configuré")
         }
+        dnsServers.forEach { server ->
+            require(server.isNotBlank()) { "Adresse de serveur DNS vide" }
+            builder.addDnsServer(server)
+        }
+        Log.i(TAG, "DNS TUN · mode=$dnsMode · serveurs ajoutés=${dnsServers.size}")
 
-        if (options.getAutoRoute()) {
+        val autoRoute = options.getAutoRoute()
+        var receivedIpv4Routes = 0
+        var receivedIpv6Routes = 0
+        var fallbackIpv4Routes = 0
+        var fallbackIpv6Routes = 0
+        var addedIpv4Routes = 0
+        var addedIpv6Routes = 0
+        var usableRoutes = 0
+        val exclusionsIpv4: List<TunRoute>
+        val exclusionsIpv6: List<TunRoute>
 
-            if (options.getDNSMode().value != Mobile.DNSModeDisabled) {
-                options.getDNSServerAddress().toList().forEach {
-                    builder.addDnsServer(it)
-                }
-            }
-
+        if (autoRoute) {
+            val routesIpv4: List<TunRoute>
+            val routesIpv6: List<TunRoute>
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val platformIpv4 = options.getInet4RouteAddress().toTunRoutes()
+                val platformIpv6 = options.getInet6RouteAddress().toTunRoutes()
+                receivedIpv4Routes = platformIpv4.size
+                receivedIpv6Routes = platformIpv6.size
 
-                val ipv4 = options.getInet4RouteAddress()
+                routesIpv4 = if (platformIpv4.isNotEmpty()) platformIpv4
+                else if (interfaceIpv4.isNotEmpty()) {
+                    fallbackIpv4Routes = 1
+                    Log.w(TAG, "Aucune route IPv4 fournie · fallback 0.0.0.0/0")
+                    listOf(TunRoute("0.0.0.0", 0))
+                } else emptyList()
 
-                if (ipv4.hasNext()) {
-                    ipv4.forEach {
-                        builder.addRoute(it.address(), it.prefix())
-                    }
-                } else if (options.getInet4Address().hasNext()) {
-                    builder.addRoute("0.0.0.0", 0)
-                }
+                routesIpv6 = if (platformIpv6.isNotEmpty()) platformIpv6
+                else if (interfaceIpv6.isNotEmpty()) {
+                    fallbackIpv6Routes = 1
+                    Log.w(TAG, "Aucune route IPv6 fournie · fallback ::/0")
+                    listOf(TunRoute("::", 0))
+                } else emptyList()
 
-                val ipv6 = options.getInet6RouteAddress()
-
-                if (ipv6.hasNext()) {
-                    ipv6.forEach {
-                        builder.addRoute(it.address(), it.prefix())
-                    }
-                } else if (options.getInet6Address().hasNext()) {
-                    builder.addRoute("::", 0)
-                }
-
-                options.getInet4RouteExcludeAddress().forEach {
-                    val address = InetAddress.getByName(it.address())
-                    if (!address.isLoopbackAddress) {
-                        builder.excludeRoute(
-                            IpPrefix(address, it.prefix())
-                        )
-                    }
-                }
-
-                options.getInet6RouteExcludeAddress().forEach {
-                    val address = InetAddress.getByName(it.address())
-                    if (!address.isLoopbackAddress) {
-                        builder.excludeRoute(
-                            IpPrefix(address, it.prefix())
-                        )
-                    }
-                }
-
+                exclusionsIpv4 = options.getInet4RouteExcludeAddress().toTunRoutes()
+                exclusionsIpv6 = options.getInet6RouteExcludeAddress().toTunRoutes()
             } else {
-
-                options.getInet4RouteRange().forEach {
-                    builder.addRoute(it.address(), it.prefix())
-                }
-
-                options.getInet6RouteRange().forEach {
-                    builder.addRoute(it.address(), it.prefix())
+                // Android 7–12 : utiliser exclusivement les plages calculées par ThroneCore.
+                // Ne pas inventer une route par défaut si ces plages sont absentes.
+                routesIpv4 = options.getInet4RouteRange().toTunRoutes()
+                routesIpv6 = options.getInet6RouteRange().toTunRoutes()
+                receivedIpv4Routes = routesIpv4.size
+                receivedIpv6Routes = routesIpv6.size
+                exclusionsIpv4 = emptyList()
+                exclusionsIpv6 = emptyList()
+                if (routesIpv4.isEmpty() && routesIpv6.isEmpty()) {
+                    Log.e(TAG, "Android < 13 · aucune plage de route reçue de ThroneCore")
                 }
             }
+
+            routesIpv4.forEach { route ->
+                validateTunRoute(route, 32)
+                builder.addRoute(route.address, route.prefix)
+                addedIpv4Routes++
+                if (!isRouteFullyExcluded(route, exclusionsIpv4)) usableRoutes++
+            }
+            routesIpv6.forEach { route ->
+                validateTunRoute(route, 128)
+                builder.addRoute(route.address, route.prefix)
+                addedIpv6Routes++
+                if (!isRouteFullyExcluded(route, exclusionsIpv6)) usableRoutes++
+            }
+
+            exclusionsIpv4.forEach { route ->
+                validateTunRoute(route, 32)
+                val address = InetAddress.getByName(route.address)
+                if (!address.isLoopbackAddress) builder.excludeRoute(IpPrefix(address, route.prefix))
+            }
+            exclusionsIpv6.forEach { route ->
+                validateTunRoute(route, 128)
+                val address = InetAddress.getByName(route.address)
+                if (!address.isLoopbackAddress) builder.excludeRoute(IpPrefix(address, route.prefix))
+            }
+        }
+
+        Log.i(
+            TAG,
+            "Routes TUN · reçues IPv4=$receivedIpv4Routes IPv6=$receivedIpv6Routes" +
+                " · fallback IPv4=$fallbackIpv4Routes IPv6=$fallbackIpv6Routes" +
+                " · ajoutées au Builder IPv4=$addedIpv4Routes IPv6=$addedIpv6Routes" +
+                " · exploitables=$usableRoutes · autoRoute=$autoRoute"
+        )
+        if (usableRoutes == 0) {
+            error("Aucune route TUN exploitable ajoutée (IPv4 reçues=$receivedIpv4Routes, IPv6 reçues=$receivedIpv6Routes)")
         }
 
         val includePackages = options.getIncludePackage()
-
         if (includePackages.hasNext()) {
-
             val added = includePackages.toList().count {
-                try {
-                    builder.addAllowedApplication(it)
-                    true
-                } catch (_: PackageManager.NameNotFoundException) {
-                    false
-                }
+                try { builder.addAllowedApplication(it); true }
+                catch (_: PackageManager.NameNotFoundException) { false }
             }
-
             if (added == 0) {
                 builder.addAllowedApplication(packageName)
+                Log.w(TAG, "Aucun package autorisé valide · application VPN limitée à elle-même")
             }
         }
 
         options.getExcludePackage().toList().forEach {
-            try {
-                builder.addDisallowedApplication(it)
-            } catch (e: PackageManager.NameNotFoundException) {
-                Log.w(TAG, "Package exclu introuvable : $it")
-            }
+            try { builder.addDisallowedApplication(it) }
+            catch (_: PackageManager.NameNotFoundException) { Log.w(TAG, "Package exclu introuvable") }
         }
 
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            options.isHTTPProxyEnabled()
-        ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && options.isHTTPProxyEnabled()) {
             builder.setHttpProxy(
                 ProxyInfo.buildDirectProxy(
                     options.getHTTPProxyServer(),
                     options.getHTTPProxyServerPort(),
-                    options.getHTTPProxyBypassDomain().toList()
-                        .filter { it.isNotBlank() }
+                    options.getHTTPProxyBypassDomain().toList().filter { it.isNotBlank() }
                 )
             )
         }
 
-        Log.i(TAG, "Établissement de l'interface TUN")
-
-        val tun = builder.establish()
-            ?: error("Unable to establish VPN interface")
-
+        Log.i(TAG, "Établissement TUN · routes exploitables=$usableRoutes")
+        val tun = builder.establish() ?: error("Impossible d'établir l'interface VPN Android")
         connection?.close()
         connection = tun
-
-        Log.i(TAG, "Interface TUN établie avec succès")
-
+        Log.i(
+            TAG,
+            "TUN établi · routes ajoutées IPv4=$addedIpv4Routes · IPv6=$addedIpv6Routes · DNS=${dnsServers.size}"
+        )
         return tun.fd
+    }
+
+    private fun validateTunRoute(route: TunRoute, maxPrefix: Int) {
+        require(route.address.isNotBlank()) { "Adresse de route vide" }
+        require(route.prefix in 0..maxPrefix) { "Préfixe de route invalide" }
+    }
+
+    private fun isRouteFullyExcluded(route: TunRoute, exclusions: List<TunRoute>): Boolean {
+        val routeAddress = InetAddress.getByName(route.address)
+        return exclusions.any { exclusion ->
+            if (exclusion.prefix > route.prefix) false
+            else {
+                val exclusionAddress = InetAddress.getByName(exclusion.address)
+                exclusionAddress.address.size == routeAddress.address.size &&
+                    IpPrefix(exclusionAddress, exclusion.prefix).contains(routeAddress)
+            }
+        }
     }
 
     fun closeTun() {
@@ -900,6 +938,17 @@ class FrankVpnService : VpnService() {
         trafficThread.quitSafely()
         super.onDestroy()
     }
+}
+
+private data class TunRoute(val address: String, val prefix: Int)
+
+private fun RoutePrefixIterator.toTunRoutes(): List<TunRoute> {
+    val routes = ArrayList<TunRoute>()
+    while (hasNext()) {
+        val route = next()
+        routes.add(TunRoute(route.address(), route.prefix().toInt()))
+    }
+    return routes
 }
 
 private inline fun RoutePrefixIterator.forEach(
