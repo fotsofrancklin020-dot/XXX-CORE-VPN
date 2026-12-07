@@ -302,18 +302,17 @@ class AndroidPlatform(
                     } catch (_: Exception) {
                         false
                     }
-                    val interfaceRunning = try {
-                        javaInterface.isRunning
-                    } catch (_: Exception) {
-                        false
+                    // java.net.NetworkInterface exposes isUp(), but no isRunning().
+                    // Use the supported OS state for both flags; never infer link state
+                    // from NET_CAPABILITY_INTERNET.
+                    if (interfaceUp) {
+                        flags = flags or OsConstants.IFF_UP
+                        flags = flags or OsConstants.IFF_RUNNING
                     }
-
-                    if (interfaceUp) flags = flags or OsConstants.IFF_UP
-                    if (interfaceRunning) flags = flags or OsConstants.IFF_RUNNING
 
                     Log.d(
                         TAG,
-                        "État interface · $name · up=$interfaceUp · running=$interfaceRunning" +
+                        "État interface · $name · up=$interfaceUp" +
                             " · internetCapability=${capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)}"
                     )
 
