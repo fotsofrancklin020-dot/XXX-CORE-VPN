@@ -87,8 +87,8 @@ jobs:
         run: |
           set -euo pipefail
           remaining="$(npx --yes wrangler@4 d1 migrations list xxxcore-database --remote --config wrangler.free-repair.jsonc)"
-          printf '%s\\n' "$remaining"
-          if printf '%s\\n' "$remaining" | grep -Fq "0003_free_vpn_telemetry"; then
+          printf '%s\n' "$remaining"
+          if printf '%s\n' "$remaining" | grep -Fq "0003_free_vpn_telemetry"; then
             echo "ERREUR : 0003 apparaît toujours en attente."
             exit 1
           fi
