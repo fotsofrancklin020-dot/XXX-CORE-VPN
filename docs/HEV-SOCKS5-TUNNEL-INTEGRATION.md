@@ -31,3 +31,6 @@ counters, not proof of end-to-end application success.
 The Android build workflow downloads the pinned AAR into `app/libs/`.
 For a local Gradle build, place the same verified release asset at
 `app/libs/hev-socks5-tunnel.aar` first.
+
+
+CI note: the native adapter must pass the Android ARM64 compilation before any runtime wiring is attempted. Compilation is not an end-to-end VPN connectivity test.
