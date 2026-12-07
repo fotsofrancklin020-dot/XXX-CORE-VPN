@@ -1,0 +1,67 @@
+name: XXX-CORE-VPN - Enregistrer uniquement la migration FREE 0003
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  register-free-migration:
+    name: Sauvegarder puis régulariser uniquement 0003
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Vérifier les secrets Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          echo "Accès Cloudflare configuré."
+
+      - name: Préparer un répertoire contenant uniquement 0003
+        run: |
+          set -euo pipefail
+          test -f migrations/0003_free_vpn_telemetry.sql
+          mkdir -p migrations-free-repair
+          cp migrations/0003_free_vpn_telemetry.sql migrations-free-repair/
+          test "$(find migrations-free-repair -maxdepth 1 -type f -name '*.sql' | wc -l)" -eq 1
+          test -f migrations-free-repair/0003_free_vpn_telemetry.sql
+
+      - name: Sauvegarder D1 avant régularisation
+        run: >
+          npx --yes wrangler@4 d1 export xxxcore-database
+          --remote
+          --output=./xxxcore-database-before-free-0003.sql
+          --skip-confirmation
+          --config wrangler.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Archiver la sauvegarde
+        uses: actions/upload-artifact@v4
+        with:
+          name: XXX-CORE-VPN-D1-Before-FREE-0003
+          path: xxxcore-database-before-free-0003.sql
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Appliquer uniquement la migration 0003
+        run: >
+          npx --yes wrangler@4 d1 migrations apply xxxcore-database
+          --remote
+          --config wrangler.free-repair.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
