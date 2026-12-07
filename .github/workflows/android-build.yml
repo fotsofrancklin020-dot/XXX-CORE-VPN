@@ -49,15 +49,49 @@ jobs:
             javap -classpath /tmp/throne-classes.jar -public "$class" || true
           done <<< "$classes"
 
-      - name: Download pinned HevSocks5Tunnel 2.20.0 AAR
+      - name: Checkout pinned HevSocks5Tunnel source (MIT)
+        uses: actions/checkout@v4
+        with:
+          repository: heiher/hev-socks5-tunnel
+          ref: 0bdd8569092169ee86d34f0cd341e1180327c3ca
+          path: hev-src
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Build HevSocks5Tunnel for Android 7+ (ARM64)
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p app/libs
-          curl --fail --location --retry 3 \
-            https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel.aar \
-            --output app/libs/hev-socks5-tunnel.aar
-          echo "ae8a2e96b80b4eccccd037805a4bb4a278090c89dbcae8bc6fcb7634e9a255b9  app/libs/hev-socks5-tunnel.aar" | sha256sum --check
+          wget --quiet https://dl.google.com/android/repository/android-ndk-r27d-linux.zip
+          unzip -q android-ndk-r27d-linux.zip
+          ln -sfn . hev-src/jni
+          (
+            cd hev-src
+            ../android-ndk-r27d/ndk-build clean
+            ../android-ndk-r27d/ndk-build \
+              APP_PLATFORM=android-24 \
+              APP_ABI=arm64-v8a \
+              APP_MODULES=hev-socks5-tunnel \
+              -j"$(nproc)"
+          )
+          mkdir -p app/libs/hev-aar/jni/arm64-v8a app/libs/hev-aar/classes
+          cp hev-src/libs/arm64-v8a/libhev-socks5-tunnel.so app/libs/hev-aar/jni/arm64-v8a/
+          javac --release 8 -Xlint:-options -d app/libs/hev-aar/classes hev-src/android/hev/htproxy/TProxyService.java
+          (cd app/libs/hev-aar/classes && jar cf ../classes.jar .)
+          rm -rf app/libs/hev-aar/classes
+          cat > app/libs/hev-aar/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="hev.socks5.tunnel">
+            <uses-sdk android:minSdkVersion="24"/>
+          </manifest>
+          EOF
+          cat > app/libs/hev-aar/proguard.txt <<'EOF'
+          -keep class hev.htproxy.** { *; }
+          EOF
+          (cd app/libs/hev-aar && zip -q -r ../hev-socks5-tunnel.aar .)
+          unzip -p app/libs/hev-socks5-tunnel.aar AndroidManifest.xml | grep -q 'minSdkVersion="24"'
+          echo "Hev AAR rebuildi pour minSdk 24 / Android 7+, ABI arm64-v8a."
+          sha256sum app/libs/hev-socks5-tunnel.aar
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
