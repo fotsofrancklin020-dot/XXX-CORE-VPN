@@ -130,8 +130,8 @@ func (e *Engine) trafficStats() (int64, int64) {
 	if !ok || manager == nil {
 		return 0, 0
 	}
-	up := manager.GetCounter("inbound>>>xxx-socks>>>traffic>>>uplink")
-	down := manager.GetCounter("inbound>>>xxx-socks>>>traffic>>>downlink")
+	up := manager.GetCounter("outbound>>>xxx-vmess>>>traffic>>>uplink")
+	down := manager.GetCounter("outbound>>>xxx-vmess>>>traffic>>>downlink")
 	var upValue, downValue int64
 	if up != nil {
 		upValue = up.Value()
