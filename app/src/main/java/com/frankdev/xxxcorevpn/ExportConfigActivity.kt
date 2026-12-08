@@ -347,6 +347,14 @@ class ExportConfigActivity : Activity() {
                     SecurePreferenceStore.getString(this, "udp_server", "") ?: ""
                 )
                 payload.put(
+                    "udp_ports",
+                    SecurePreferenceStore.getString(
+                        this,
+                        "udp_ports",
+                        SecurePreferenceStore.getString(this, "udp_port_range", "1-65535")
+                    ) ?: "1-65535"
+                )
+                payload.put(
                     "udp_username",
                     SecurePreferenceStore.getString(this, "udp_username", "") ?: ""
                 )
