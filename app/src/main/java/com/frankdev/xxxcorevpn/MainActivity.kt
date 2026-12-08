@@ -373,6 +373,150 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showVmessEditor(variant: String) {
+        val density = resources.displayMetrics.density
+        val existingRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
+        val existing = try {
+            if (existingRaw.isNullOrBlank()) JSONObject() else JSONObject(existingRaw)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val existingTransport = existing.optJSONObject("transport") ?: JSONObject()
+        val existingTls = existing.optJSONObject("tls") ?: JSONObject()
+        val transportType = when (variant) {
+            "TCP / RAW" -> "tcp"
+            "WebSocket (WS · sans TLS)", "WebSocket sécurisé (WSS · TLS)" -> "ws"
+            "HTTP (legacy)" -> "http"
+            "gRPC" -> "grpc"
+            "HTTP Upgrade" -> "httpupgrade"
+            else -> throw IllegalArgumentException("Transport VMess non pris en charge.")
+        }
+        fun field(hintText: String, value: String, inputType: Int = InputType.TYPE_CLASS_TEXT): EditText =
+            EditText(this).apply {
+                hint = hintText
+                setSingleLine(true)
+                setText(value)
+                this.inputType = inputType
+                textSize = 14f
+            }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * density).toInt(), (8 * density).toInt(), (20 * density).toInt(), (8 * density).toInt())
+        }
+        fun addField(view: EditText) { content.addView(view, LinearLayout.LayoutParams(-1, -2)) }
+        val server = field("Adresse IP / nom d’hôte", existing.optString("server"))
+        val port = field("Port (1–65535)", if (existing.has("server_port")) existing.optInt("server_port").toString() else "", InputType.TYPE_CLASS_NUMBER)
+        val uuid = field("UUID", existing.optString("uuid"))
+        val alterId = field("Alter ID", existing.optInt("alter_id", 0).toString(), InputType.TYPE_CLASS_NUMBER)
+        val security = field("Chiffrement : auto, none, aes-128-gcm…", existing.optString("security", "auto"))
+        val hostValue = when (transportType) {
+            "http" -> existingTransport.optJSONArray("host")?.optString(0).orEmpty()
+                .ifBlank { existingTransport.optString("host") }
+            else -> existingTransport.optJSONObject("headers")?.optString("Host").orEmpty()
+        }
+        val host = field("Host / domaine (facultatif)", hostValue)
+        val path = field("Path (ex. /websocket)", existingTransport.optString("path", "/"))
+        val serviceName = field("gRPC service name", existingTransport.optString("service_name"))
+        val tlsEnabled = CheckBox(this).apply {
+            text = "Activer TLS"
+            isChecked = when (variant) {
+                "WebSocket (WS · sans TLS)" -> false
+                "WebSocket sécurisé (WSS · TLS)" -> true
+                else -> existingTls.optBoolean("enabled", variant == "TCP / RAW" && false)
+            }
+        }
+        val sni = field("SNI (server name)", existingTls.optString("server_name"))
+        val alpn = field("ALPN séparés par des virgules", existingTls.optJSONArray("alpn")?.let { array ->
+            (0 until array.length()).joinToString(",") { array.optString(it) }
+        }.orEmpty())
+        content.addView(TextView(this).apply {
+            text = "CONFIGURATION VMESS · $variant"
+            textSize = 12f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(android.graphics.Color.rgb(175, 140, 255))
+            setPadding(0, 0, 0, (8 * density).toInt())
+        })
+        addField(server); addField(port); addField(uuid); addField(alterId); addField(security)
+        if (transportType != "tcp") { addField(host); addField(path) }
+        if (transportType == "grpc") addField(serviceName)
+        content.addView(tlsEnabled)
+        addField(sni); addField(alpn)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("XXX-CORE · PARAMÈTRES VMESS")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setNegativeButton("ANNULER", null)
+            .setPositiveButton("ENREGISTRER", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    val serverValue = server.text.toString().trim()
+                    val portValue = port.text.toString().trim().toIntOrNull()
+                    val uuidValue = uuid.text.toString().trim()
+                    val alterValue = alterId.text.toString().trim().toIntOrNull()
+                    val securityValue = security.text.toString().trim().ifBlank { "auto" }
+                    require(serverValue.isNotBlank() && !serverValue.any { it.isWhitespace() }) { "Adresse serveur invalide." }
+                    require(portValue in 1..65535) { "Le port doit être compris entre 1 et 65535." }
+                    require(uuidValue.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))) { "UUID invalide." }
+                    require(alterValue != null && alterValue >= 0) { "Alter ID invalide." }
+                    val outbound = JSONObject()
+                        .put("type", "vmess")
+                        .put("tag", "xxx-vmess")
+                        .put("server", serverValue)
+                        .put("server_port", portValue)
+                        .put("uuid", uuidValue)
+                        .put("alter_id", alterValue)
+                        .put("security", securityValue)
+                    if (transportType != "tcp") {
+                        val transport = JSONObject().put("type", transportType)
+                        val hostValueNow = host.text.toString().trim()
+                        val pathValue = path.text.toString().trim()
+                        if (pathValue.isNotBlank()) transport.put("path", pathValue)
+                        when (transportType) {
+                            "ws", "httpupgrade" -> if (hostValueNow.isNotBlank()) {
+                                transport.put("headers", JSONObject().put("Host", hostValueNow))
+                            }
+                            "http" -> {
+                                if (hostValueNow.isNotBlank()) transport.put("host", org.json.JSONArray().put(hostValueNow))
+                                transport.put("method", "GET")
+                            }
+                            "grpc" -> {
+                                val service = serviceName.text.toString().trim()
+                                if (service.isNotBlank()) transport.put("service_name", service)
+                            }
+                        }
+                        outbound.put("transport", transport)
+                    }
+                    if (tlsEnabled.isChecked) {
+                        val tls = JSONObject().put("enabled", true)
+                        val sniValue = sni.text.toString().trim()
+                        if (sniValue.isNotBlank()) tls.put("server_name", sniValue)
+                        val alpnValues = alpn.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() }
+                        if (alpnValues.isNotEmpty()) tls.put("alpn", org.json.JSONArray(alpnValues))
+                        outbound.put("tls", tls)
+                    } else {
+                        outbound.put("tls", JSONObject().put("enabled", false))
+                    }
+                    // Vérifie la compatibilité avec le générateur Xray avant de sauvegarder.
+                    XxxXrayConfigBuilder.buildVmess(outbound.toString())
+                    SecurePreferenceStore.putString(this, "imported_vmess_outbound", outbound.toString())
+                    getPreferences(MODE_PRIVATE).edit()
+                        .putString("imported_vmess_name", "$serverValue:$portValue")
+                        .putString("custom_setup_protocol", "VMESS")
+                        .putString("custom_setup_variant", variant)
+                        .apply()
+                    refreshServerCard()
+                    refreshCustomSetupCard()
+                    Toast.makeText(this, "Profil VMess enregistré · prêt pour la prochaine connexion", Toast.LENGTH_LONG).show()
+                    dialog.dismiss()
+                } catch (error: Exception) {
+                    Toast.makeText(this, error.message ?: "Paramètres VMess invalides.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun showCustomSetupDialog() {
         val prefs = getPreferences(MODE_PRIVATE)
         val density = resources.displayMetrics.density
@@ -410,49 +554,14 @@ class MainActivity : Activity() {
                         dialog.dismiss()
                         return@setItems
                     }
-                    val importedRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
-                    if (importedRaw.isNullOrBlank()) {
-                        Toast.makeText(this, "Importe d'abord un profil VMess pour appliquer le transport.", Toast.LENGTH_LONG).show()
-                        return@setItems
-                    }
                     try {
-                        val imported = JSONObject(importedRaw)
-                        require(imported.optString("type").equals("vmess", true)) { "Le profil importé n'est pas VMess." }
-                        val transport = when (variant) {
-                            "TCP / RAW" -> "tcp"
-                            "WebSocket (WS · sans TLS)", "WebSocket sécurisé (WSS · TLS)" -> "ws"
-                            "HTTP (legacy)" -> "http"
-                            "gRPC" -> "grpc"
-                            "HTTP Upgrade" -> "httpupgrade"
-                            else -> error("Transport VMess non pris en charge.")
-                        }
-                        if (transport == "tcp") imported.remove("transport")
-                        else {
-                            val old = imported.optJSONObject("transport")
-                            imported.put("transport", if (old?.optString("type") == transport) old else JSONObject().put("type", transport))
-                        }
-                        when (variant) {
-                            "WebSocket (WS · sans TLS)" -> {
-                                val tls = imported.optJSONObject("tls") ?: JSONObject()
-                                tls.put("enabled", false)
-                                imported.put("tls", tls)
-                            }
-                            "WebSocket sécurisé (WSS · TLS)" -> {
-                                val tls = imported.optJSONObject("tls") ?: JSONObject()
-                                tls.put("enabled", true)
-                                imported.put("tls", tls)
-                            }
-                        }
-                        SecurePreferenceStore.putString(this, "imported_vmess_outbound", imported.toString())
-                        prefs.edit().putString("custom_setup_protocol", protocol).putString("custom_setup_variant", variant).apply()
-                        refreshServerCard()
-                        refreshCustomSetupCard()
-                        Toast.makeText(this, "VMess · $variant sélectionné. Vérifie Host, Path et TLS du serveur.", Toast.LENGTH_LONG).show()
+                        showVmessEditor(variant)
+                        prefs.edit().putString("custom_setup_protocol", protocol)
+                            .putString("custom_setup_variant", variant).apply()
                         dialog.dismiss()
                     } catch (error: Exception) {
-                        Toast.makeText(this, error.message ?: "Profil VMess invalide.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, error.message ?: "Impossible d’ouvrir les paramètres VMess.", Toast.LENGTH_LONG).show()
                     }
-                }
                 .setNegativeButton("RETOUR", null)
                 .show()
         }
