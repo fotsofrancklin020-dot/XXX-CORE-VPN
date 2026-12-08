@@ -7,8 +7,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"os"
-	"strconv"
 
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/stats"
@@ -69,25 +67,18 @@ func NewEngine(protector SocketProtector) (*Engine, error) {
 	return &Engine{}, nil
 }
 
-// Start starts Xray using a JSON configuration with a TUN inbound.
-// The Android ParcelFileDescriptor must remain open until Stop returns.
-func (e *Engine) Start(configJSON string, tunFD int32) error {
+// Start starts Xray using a JSON configuration. The TUN is owned by the
+// Android packet bridge, not by Xray-core; Xray exposes a local SOCKS inbound.
+func (e *Engine) Start(configJSON string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	if e.running {
 		return fmt.Errorf("XXX-CORE Xray engine is already running")
 	}
-	if tunFD <= 0 {
-		return fmt.Errorf("invalid Android TUN file descriptor")
-	}
 	if strings.TrimSpace(configJSON) == "" {
 		return fmt.Errorf("empty Xray configuration")
 	}
-	if err := os.Setenv("xray.tun.fd", strconv.FormatInt(int64(tunFD), 10)); err != nil {
-		return fmt.Errorf("set Xray TUN descriptor: %w", err)
-	}
-
 	config, err := serial.LoadJSONConfig(strings.NewReader(configJSON))
 	if err != nil {
 		return fmt.Errorf("parse Xray configuration: %w", err)
@@ -106,7 +97,7 @@ func (e *Engine) Start(configJSON string, tunFD int32) error {
 	return nil
 }
 
-// Stop stops Xray and releases its duplicated TUN descriptor.
+// Stop stops the Xray instance.
 func (e *Engine) Stop() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -139,8 +130,8 @@ func (e *Engine) trafficStats() (int64, int64) {
 	if !ok || manager == nil {
 		return 0, 0
 	}
-	up := manager.GetCounter("inbound>>>xxx-tun>>>traffic>>>uplink")
-	down := manager.GetCounter("inbound>>>xxx-tun>>>traffic>>>downlink")
+	up := manager.GetCounter("inbound>>>xxx-socks>>>traffic>>>uplink")
+	down := manager.GetCounter("inbound>>>xxx-socks>>>traffic>>>downlink")
 	var upValue, downValue int64
 	if up != nil {
 		upValue = up.Value()
