@@ -77,13 +77,14 @@ class MainActivity : Activity() {
             when (intent?.action) {
                 FrankVpnService.ACTION_VPN_STATE -> {
                     val connected = intent.getBooleanExtra(FrankVpnService.EXTRA_VPN_CONNECTED, false)
+                    val connecting = intent.getBooleanExtra(FrankVpnService.EXTRA_VPN_CONNECTING, false)
                     val protocol = intent.getStringExtra(FrankVpnService.EXTRA_PROTOCOL_NAME).orEmpty()
                     runOnUiThread {
                         if (::protocolView.isInitialized) {
-                            protocolView.text = if (connected) {
-                                "Protocole actif : $protocol"
-                            } else {
-                                "Protocole : aucun"
+                            protocolView.text = when {
+                                connected -> "Protocole actif : $protocol"
+                                connecting && protocol.isNotBlank() -> "Protocole détecté : $protocol · connexion..."
+                                else -> "Protocole : aucun"
                             }
                         }
                         vpnEngineActive = connected
@@ -95,9 +96,13 @@ class MainActivity : Activity() {
                             vpnTrafficDetected = false
                         }
                         refreshServerCard()
-                        vpnStartRequested = false
+                        vpnStartRequested = connecting
                         if (::status.isInitialized) {
-                            status.text = if (connected) "VPN CONNECTÉ · trafic bidirectionnel confirmé" else "PRÊT À CONNECTER"
+                            status.text = when {
+                                connected -> "VPN CONNECTÉ · trafic bidirectionnel confirmé"
+                                connecting -> "CONNEXION · initialisation du moteur"
+                                else -> "PRÊT À CONNECTER"
+                            }
                         }
                         updateConnectionButton()
                     }
@@ -370,207 +375,127 @@ class MainActivity : Activity() {
 
     private fun showCustomSetupDialog() {
         val prefs = getPreferences(MODE_PRIVATE)
-        val protocolNames = arrayOf(
-            "OPENVPN",
-            "SSH",
-            "V2RAY",
-            "VMESS",
-            "VLESS",
-            "TROJAN",
-            "UDP CUSTOM",
-            "UDP REQUEST",
-            "ZIVUDP"
+        val density = resources.displayMetrics.density
+        data class ProtocolGroup(val title: String, val protocols: List<String>)
+        val groups = listOf(
+            ProtocolGroup("X-RAY · MOTEUR VMESS INTÉGRÉ", listOf("VMESS")),
+            ProtocolGroup("X-RAY · PROCHAINS MOTEURS", listOf("VLESS", "TROJAN", "SHADOWSOCKS", "HYSTERIA2", "TUIC")),
+            ProtocolGroup("TUNNELS À INTÉGRER", listOf("OPENVPN", "SSH", "UDP CUSTOM", "UDP REQUEST", "ZIVUDP"))
         )
-        val dnsModes = arrayOf(
-            "NORMAL",
-            "WORKERS",
-            "CDN",
-            "AZURE",
-            "XHTTP",
-            "GRPC",
-            "GCP",
-            "CLOUDFRONT"
-        )
-
-        fun showDnsModeSelection(protocol: String, variant: String) {
-            val currentDns = prefs.getString("custom_setup_dns_mode", "NORMAL")
-            val selectedDns = dnsModes.indexOf(currentDns).coerceAtLeast(0)
+        fun variantsFor(protocol: String): List<String> = when (protocol) {
+            "VMESS" -> listOf("TCP / RAW", "WebSocket (WS)", "HTTP (legacy)", "gRPC", "HTTP Upgrade")
+            "VLESS" -> listOf("TCP / RAW", "WebSocket (WS)", "gRPC", "HTTP Upgrade", "XHTTP")
+            "TROJAN" -> listOf("TCP / TLS", "WebSocket (WS)", "gRPC", "HTTP Upgrade")
+            "SHADOWSOCKS" -> listOf("TCP", "UDP", "TCP + UDP")
+            "HYSTERIA2", "TUIC" -> listOf("QUIC / UDP")
+            "OPENVPN" -> listOf("UDP", "TCP")
+            "SSH" -> listOf("SSH direct", "SSH + WebSocket")
+            "UDP CUSTOM" -> listOf("UDP Custom")
+            "UDP REQUEST" -> listOf("UDP Request")
+            "ZIVUDP" -> listOf("ZIVUDP")
+            else -> listOf("Standard")
+        }
+        fun showVariants(protocol: String) {
+            val variants = variantsFor(protocol)
             AlertDialog.Builder(this)
-                .setTitle("CUSTOM SETUP · DNS MODE")
-                .setSingleChoiceItems(dnsModes, selectedDns) { dialog, which ->
-                    val dns = dnsModes[which]
-                    prefs.edit()
-                        .putString("custom_setup_protocol", protocol)
-                        .putString("custom_setup_variant", variant)
-                        .putString("custom_setup_dns_mode", dns)
-                        .apply()
-                    refreshCustomSetupCard()
-                    Toast.makeText(
-                        this,
-                        "Profil enregistré : $protocol · $variant · DNS $dns",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    dialog.dismiss()
+                .setTitle("$protocol · MOYENS DE TRANSPORT")
+                .setItems(variants.toTypedArray()) { dialog, which ->
+                    val variant = variants[which]
+                    if (protocol != "VMESS") {
+                        AlertDialog.Builder(this)
+                            .setTitle("$protocol · À INTÉGRER")
+                            .setMessage("Cette sélection sert de catalogue de référence. Ce protocole n'est pas encore relié au moteur XXX-CORE ; aucune connexion ne sera lancée avec ce choix.")
+                            .setPositiveButton("COMPRIS", null)
+                            .show()
+                        dialog.dismiss()
+                        return@setItems
+                    }
+                    val importedRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
+                    if (importedRaw.isNullOrBlank()) {
+                        Toast.makeText(this, "Importe d'abord un profil VMess pour appliquer le transport.", Toast.LENGTH_LONG).show()
+                        return@setItems
+                    }
+                    try {
+                        val imported = JSONObject(importedRaw)
+                        require(imported.optString("type").equals("vmess", true)) { "Le profil importé n'est pas VMess." }
+                        val transport = when (variant) {
+                            "TCP / RAW" -> "tcp"
+                            "WebSocket (WS)" -> "ws"
+                            "HTTP (legacy)" -> "http"
+                            "gRPC" -> "grpc"
+                            "HTTP Upgrade" -> "httpupgrade"
+                            else -> error("Transport VMess non pris en charge.")
+                        }
+                        if (transport == "tcp") imported.remove("transport")
+                        else {
+                            val old = imported.optJSONObject("transport")
+                            imported.put("transport", if (old?.optString("type") == transport) old else JSONObject().put("type", transport))
+                        }
+                        SecurePreferenceStore.putString(this, "imported_vmess_outbound", imported.toString())
+                        prefs.edit().putString("custom_setup_protocol", protocol).putString("custom_setup_variant", variant).apply()
+                        refreshServerCard()
+                        refreshCustomSetupCard()
+                        Toast.makeText(this, "VMess · $variant sélectionné. Vérifie Host, Path et TLS du serveur.", Toast.LENGTH_LONG).show()
+                        dialog.dismiss()
+                    } catch (error: Exception) {
+                        Toast.makeText(this, error.message ?: "Profil VMess invalide.", Toast.LENGTH_LONG).show()
+                    }
                 }
                 .setNegativeButton("RETOUR", null)
                 .show()
         }
-
-        fun showVariantSelection(protocol: String, variants: Array<String>) {
-            val currentVariant = prefs.getString("custom_setup_variant", "")
-            val selected = variants.indexOf(currentVariant).coerceAtLeast(0)
-            AlertDialog.Builder(this)
-                .setTitle("CUSTOM SETUP · SUB VARIANT")
-                .setSingleChoiceItems(variants, selected) { dialog, which ->
-                    val variant = variants[which]
-                    val importedRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
-                    if (importedRaw.isNullOrBlank()) {
-                        dialog.dismiss()
-                        showDnsModeSelection(protocol, variant)
-                        return@setSingleChoiceItems
-                    }
-
-                    try {
-                        val imported = JSONObject(importedRaw)
-                        val importedType = imported.optString("type", "").lowercase()
-                        val tlsEnabled = imported.optJSONObject("tls")?.optBoolean("enabled", false) == true
-                        val transport = when (variant) {
-                            "TCP / RAW" -> "tcp"
-                            "WebSocket (WS)" -> "ws"
-                            "HTTP" -> "http"
-                            "gRPC" -> "grpc"
-                            "QUIC" -> "quic"
-                            "HTTP Upgrade" -> "httpupgrade"
-                            else -> null
-                        }
-                        val protocolMatches = when (protocol) {
-                            "VMESS" -> importedType == "vmess"
-                            "VLESS" -> importedType == "vless"
-                            "TROJAN" -> importedType == "trojan"
-                            "SSH" -> importedType == "ssh"
-                            else -> false
-                        }
-
-                        if (transport != null && protocolMatches) {
-                            if (transport == "quic" && !tlsEnabled) {
-                                Toast.makeText(this, "QUIC nécessite TLS activé dans la configuration importée.", Toast.LENGTH_LONG).show()
-                                return@setSingleChoiceItems
-                            }
-                            if (transport == "tcp") {
-                                imported.remove("transport")
-                            } else {
-                                val oldTransport = imported.optJSONObject("transport")
-                                imported.put(
-                                    "transport",
-                                    if (oldTransport?.optString("type") == transport) oldTransport
-                                    else JSONObject().put("type", transport)
-                                )
-                            }
-                            SecurePreferenceStore.putString(this, "imported_vmess_outbound", imported.toString())
-                            refreshServerCard()
-                        }
-
-                        dialog.dismiss()
-                        showDnsModeSelection(protocol, variant)
-                    } catch (_: Exception) {
-                        Toast.makeText(this, "Configuration importée illisible. Le profil n'a pas été modifié.", Toast.LENGTH_LONG).show()
-                    }
-                }
-                .setNegativeButton("ANNULER", null)
-                .show()
-        }
-
-        fun variantsFor(protocol: String): Array<String> {
-            val importedRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
-            val importedType = try {
-                if (importedRaw.isNullOrBlank()) "" else JSONObject(importedRaw).optString("type", "").lowercase()
-            } catch (_: Exception) {
-                ""
-            }
-            val tlsEnabled = try {
-                !importedRaw.isNullOrBlank() &&
-                    JSONObject(importedRaw).optJSONObject("tls")?.optBoolean("enabled", false) == true
-            } catch (_: Exception) {
-                false
-            }
-            return when (protocol) {
-                "OPENVPN" -> arrayOf("UDP", "TCP", "ADAPTIVE")
-                "SSH" -> arrayOf("SSH standard")
-                "V2RAY" -> arrayOf("VMess", "VLESS", "Trojan")
-                "VMESS" -> if (tlsEnabled && importedType == "vmess") {
-                    arrayOf("TCP / RAW", "WebSocket (WS)", "HTTP", "gRPC", "QUIC", "HTTP Upgrade")
-                } else {
-                    arrayOf("TCP / RAW", "WebSocket (WS)", "HTTP", "gRPC", "HTTP Upgrade")
-                }
-                "VLESS" -> arrayOf("TCP / RAW", "WebSocket (WS)", "gRPC", "HTTP Upgrade")
-                "TROJAN" -> arrayOf("TCP / RAW (standard)")
-                "UDP CUSTOM" -> arrayOf("UDP Custom")
-                "UDP REQUEST" -> arrayOf("UDP Request")
-                "ZIVUDP" -> arrayOf("ZIVUDP")
-                else -> arrayOf("Standard")
-            }
-        }
-
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(22, 10, 22, 8)
+            setPadding((18 * density).toInt(), (8 * density).toInt(), (18 * density).toInt(), (8 * density).toInt())
         }
         panel.addView(TextView(this).apply {
-            text = "SELECT PROTOCOL"
+            text = "CHOISIS UN PROTOCOLE, PUIS SON TRANSPORT"
             textSize = 12f
-            letterSpacing = 0.12f
+            letterSpacing = 0.08f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(android.graphics.Color.rgb(155, 115, 245))
-            setPadding(0, 0, 0, 6)
+            setTextColor(android.graphics.Color.rgb(175, 140, 255))
+            setPadding(0, 0, 0, (8 * density).toInt())
         })
         panel.addView(TextView(this).apply {
-            text = "Sélectionne un protocole pour configurer ses variantes et son mode DNS."
-            textSize = 14f
-            setTextColor(android.graphics.Color.GRAY)
-            setPadding(0, 0, 0, 14)
+            text = "Seul VMess est actuellement relié au moteur Xray. Les autres familles sont classées pour les prochaines intégrations."
+            textSize = 13f
+            setTextColor(android.graphics.Color.LTGRAY)
+            setPadding(0, 0, 0, (12 * density).toInt())
         })
-
         val selectionDialog = AlertDialog.Builder(this)
-            .setTitle("CUSTOM SETUP")
-            .setView(panel)
+            .setTitle("XXX-CORE · CUSTOM SETUP")
+            .setView(ScrollView(this).apply { addView(panel) })
             .setNegativeButton("FERMER", null)
             .create()
-
-        protocolNames.forEach { protocolName ->
-            val selected = prefs.getString("custom_setup_protocol", "") == protocolName
-            val item = TextView(this).apply {
-                text = if (selected) "✓   $protocolName" else "      $protocolName"
-                textSize = 15f
+        groups.forEach { group ->
+            panel.addView(TextView(this).apply {
+                text = group.title
+                textSize = 11f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(
-                    if (selected) android.graphics.Color.rgb(175, 140, 255)
-                    else android.graphics.Color.WHITE
-                )
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(18, 15, 18, 15)
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(
-                        if (selected) android.graphics.Color.rgb(48, 36, 70)
-                        else android.graphics.Color.rgb(35, 37, 48)
-                    )
-                    cornerRadius = 16f * resources.displayMetrics.density
-                    setStroke(
-                        ((if (selected) 1.5f else 1f) * resources.displayMetrics.density).toInt(),
-                        if (selected) android.graphics.Color.rgb(155, 115, 245)
-                        else android.graphics.Color.rgb(65, 67, 82)
-                    )
-                }
-                setOnClickListener {
-                    selectionDialog.dismiss()
-                    showVariantSelection(protocolName, variantsFor(protocolName))
-                }
-            }
-            panel.addView(item, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = (8 * resources.displayMetrics.density).toInt()
+                setTextColor(android.graphics.Color.rgb(155, 115, 245))
+                setPadding(0, (12 * density).toInt(), 0, (6 * density).toInt())
             })
+            group.protocols.forEach { protocol ->
+                val selected = prefs.getString("custom_setup_protocol", "") == protocol
+                val item = TextView(this).apply {
+                    text = (if (selected) "✓   " else "      ") + protocol +
+                        if (protocol == "VMESS") "   ·   MOTEUR INTÉGRÉ" else "   ·   EN PRÉPARATION"
+                    textSize = 13f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(if (selected) android.graphics.Color.rgb(190, 155, 255) else android.graphics.Color.WHITE)
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding((14 * density).toInt(), (13 * density).toInt(), (10 * density).toInt(), (13 * density).toInt())
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(if (selected) android.graphics.Color.rgb(48, 36, 70) else android.graphics.Color.rgb(35, 37, 48))
+                        cornerRadius = 14f * density
+                        setStroke(density.toInt().coerceAtLeast(1), if (selected) android.graphics.Color.rgb(155, 115, 245) else android.graphics.Color.rgb(65, 67, 82))
+                    }
+                    setOnClickListener { showVariants(protocol) }
+                }
+                panel.addView(item, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = (6 * density).toInt()
+                })
+            }
         }
         selectionDialog.show()
     }
