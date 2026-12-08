@@ -17,6 +17,7 @@ data class XxxUdpCustomConfig(
     val username: String,
     val password: String,
     val sni: String? = null,
+    val autoSni: Boolean = sni.isNullOrBlank(),
     val allowInsecure: Boolean = false,
     val rxSpeedMbps: Int = 50,
     val txSpeedMbps: Int = 10,
@@ -42,7 +43,8 @@ data class XxxUdpCustomConfig(
             serverHost = normalizeServerHost(serverHost),
             serverPorts = serverPorts.trim(),
             username = username.trim(),
-            sni = sni?.trim()?.takeIf { it.isNotEmpty() }
+            sni = sni?.trim()?.takeIf { it.isNotEmpty() },
+            autoSni = sni.isNullOrBlank()
         )
     }
 
