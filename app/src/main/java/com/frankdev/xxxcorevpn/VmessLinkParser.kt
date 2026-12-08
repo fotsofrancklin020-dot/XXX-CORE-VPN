@@ -386,7 +386,7 @@ object VmessLinkParser {
                 .firstOrNull { it.isNotBlank() }.orEmpty()
         }
 
-        val extras = parseExtra(json.value("throneExtra"))
+        val extras = parseExtra(json.value("xxxCoreExtra"))
 
         val transport = extras.transport.ifBlank {
             baseTransport
