@@ -61,20 +61,16 @@ object XxxXrayConfigBuilder {
                 .put("udp", true)
                 .put("ip", SOCKS_HOST))
 
-        val direct = JSONObject()
-            .put("tag", "direct")
-            .put("protocol", "freedom")
-            .put("settings", JSONObject())
-
-        val blocked = JSONObject()
-            .put("tag", "blocked")
-            .put("protocol", "blackhole")
-            .put("settings", JSONObject())
-
         return JSONObject()
             .put("log", JSONObject().put("loglevel", "warning"))
+            .put("stats", JSONObject())
+            .put("policy", JSONObject()
+                .put("levels", JSONObject().put("0", JSONObject()
+                    .put("statsUserUplink", true)
+                    .put("statsUserDownlink", true))))
             .put("inbounds", JSONArray().put(socksInbound))
-            .put("outbounds", JSONArray().put(vmess).put(direct).put(blocked))
+            // VMess is the only outbound: no direct fallback that could leak traffic.
+            .put("outbounds", JSONArray().put(vmess).put(blocked))
             .put("routing", JSONObject().put("domainStrategy", "AsIs")
                 .put("rules", JSONArray()))
             .toString()
