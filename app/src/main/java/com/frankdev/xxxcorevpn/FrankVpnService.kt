@@ -443,6 +443,8 @@ class FrankVpnService : VpnService() {
         val protocolId = trafficProtocolId(activeProtocolType)
         val uploadKey = trafficUploadKey(protocolId)
         val downloadKey = trafficDownloadKey(protocolId)
+        val hadProtocolUpload = prefs.contains(uploadKey)
+        val hadProtocolDownload = prefs.contains(downloadKey)
 
         // Prepare persistent independent counters for every protocol, including
         // engines not integrated yet. Switching protocols never resets another.
@@ -456,10 +458,10 @@ class FrankVpnService : VpnService() {
 
         // Preserve the historical global totals as the VMess counter on upgrade:
         // VMess is the only currently connected engine in this service.
-        if (protocolId == "vmess" && !prefs.contains(uploadKey) && prefs.contains(LEGACY_TOTAL_UPLOAD)) {
+        if (protocolId == "vmess" && !hadProtocolUpload && prefs.contains(LEGACY_TOTAL_UPLOAD)) {
             editor.putLong(uploadKey, prefs.getLong(LEGACY_TOTAL_UPLOAD, 0L).coerceAtLeast(0L))
         }
-        if (protocolId == "vmess" && !prefs.contains(downloadKey) && prefs.contains(LEGACY_TOTAL_DOWNLOAD)) {
+        if (protocolId == "vmess" && !hadProtocolDownload && prefs.contains(LEGACY_TOTAL_DOWNLOAD)) {
             editor.putLong(downloadKey, prefs.getLong(LEGACY_TOTAL_DOWNLOAD, 0L).coerceAtLeast(0L))
         }
         editor.apply()
