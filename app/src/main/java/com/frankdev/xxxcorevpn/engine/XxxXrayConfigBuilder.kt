@@ -72,7 +72,9 @@ object XxxXrayConfigBuilder {
             .put("policy", JSONObject()
                 .put("levels", JSONObject().put("0", JSONObject()
                     .put("statsUserUplink", true)
-                    .put("statsUserDownlink", true))))
+                    .put("statsUserDownlink", true)
+                    .put("statsOutboundUplink", true)
+                    .put("statsOutboundDownlink", true))))
             .put("inbounds", JSONArray().put(socksInbound))
             // VMess is the only outbound: no direct fallback that could leak traffic.
             .put("outbounds", JSONArray().put(vmess).put(blocked))
