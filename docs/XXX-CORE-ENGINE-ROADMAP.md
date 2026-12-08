@@ -39,3 +39,19 @@ compilation ne remplacent pas les tests sur appareil Android.
   actuelle et à sa compilation.
 - Aucun trafic utilisateur n'est encore relayé par XXX-CORE Engine.
 - Aucun état « connecté » ne doit être dérivé de la seule création du TUN.
+
+
+## Architecture correction — Xray and Android TUN boundary
+
+Xray-core is the protocol/proxy core; it does not consume Android's raw TUN
+file descriptor merely because an environment variable is set. The Android
+service must own the TUN descriptor and a separate, tested packet bridge must
+forward IP traffic to a local SOCKS inbound exposed by Xray. The Xray gomobile
+wrapper therefore starts from JSON configuration only; it does not accept or
+claim ownership of a TUN FD.
+
+The former Hev adapter is not retained: its AAR is not present in the repository
+and the Kotlin adapter cannot compile without that library. A replacement
+packet bridge must be selected, licensed, built for the supported ABIs, and
+validated before the TUN can be connected to Xray. Until bidirectional packet
+tests pass, the app must not report the VPN as connected.
