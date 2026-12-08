@@ -34,10 +34,10 @@ data class XxxUdpCustomConfig(
         require(sni.isNullOrBlank() || isValidHostname(sni)) {
             "SNI invalide"
         }
-        require(rxSpeedMbps in 1..10_000) { "Vitesse RX invalide" }
-        require(txSpeedMbps in 1..10_000) { "Vitesse TX invalide" }
-        require(receiveWindow in 1..64) { "Fenêtre de réception invalide" }
-        require(udpIdleTimeoutSeconds in 1..3600) { "Délai UDP invalide" }
+        require(rxSpeedMbps in 1..100_000) { "Vitesse RX invalide (1-100000)" }
+        require(txSpeedMbps in 1..100_000) { "Vitesse TX invalide (1-100000)" }
+        require(receiveWindow in 1..256) { "Fenêtre de réception invalide (1-256)" }
+        require(udpIdleTimeoutSeconds in 5..600) { "Délai UDP invalide (5-600 secondes)" }
         return copy(
             serverHost = normalizeServerHost(serverHost),
             serverPorts = serverPorts.trim(),
