@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.frankdev.xxxcorevpn"
-        minSdk = 24
+        minSdk = 29
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
@@ -55,8 +55,8 @@ android {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
-    implementation(files("libs/ThroneCore.aar"))
-    implementation(files("libs/hev-socks5-tunnel.aar"))
+    implementation(files("libs/ThroneCore.aar")) // Temporary fallback until Xray runtime validation is complete.
+    implementation(files("libs/xxx-core-xray.aar"))
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("com.google.android.material:material:1.13.0")
