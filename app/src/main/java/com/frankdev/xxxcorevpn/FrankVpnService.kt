@@ -45,6 +45,7 @@ class FrankVpnService : VpnService() {
         const val ACTION_VPN_STATE = "com.frankdev.xxxcorevpn.VPN_STATE"
         const val EXTRA_PROTOCOL_NAME = "protocol_name"
         const val EXTRA_VPN_CONNECTED = "vpn_connected"
+        const val EXTRA_VPN_CONNECTING = "vpn_connecting"
 
         private const val TRAFFIC_PREFS = "xxx_core_traffic"
         private const val PREF_TOTAL_UPLOAD = "total_upload"
@@ -258,6 +259,8 @@ class FrankVpnService : VpnService() {
             require(protocolType.equals("vmess", ignoreCase = true)) {
                 "XXX-CORE v1 prend actuellement VMess en charge uniquement"
             }
+            activeProtocolType = protocolType
+            broadcastVpnState(protocolType, connected = false, connecting = true)
 
             Log.i(TAG, "XXX-CORE : création de l'interface TUN")
             val tun = Builder()
@@ -289,7 +292,6 @@ class FrankVpnService : VpnService() {
             pendingProfileName = profileName
             pendingFreeAccess = isFreeAccess
             pendingAccessMode = accessModeOverride
-            activeProtocolType = protocolType
             connectionReady = false
             scheduleSignedConfigExpiry()
             showForegroundNotification("XXX-CORE actif · attente du trafic bidirectionnel")
@@ -368,7 +370,7 @@ class FrankVpnService : VpnService() {
         sendBroadcast(intent)
     }
 
-    private fun broadcastVpnState(protocolType: String, connected: Boolean) {
+    private fun broadcastVpnState(protocolType: String, connected: Boolean, connecting: Boolean = false) {
         val protocolName = when (protocolType.lowercase()) {
             "vmess" -> "VMess"
             "vless" -> "VLESS"
@@ -387,6 +389,7 @@ class FrankVpnService : VpnService() {
             setPackage(packageName)
             putExtra(EXTRA_PROTOCOL_NAME, protocolName)
             putExtra(EXTRA_VPN_CONNECTED, connected)
+            putExtra(EXTRA_VPN_CONNECTING, connecting)
         })
     }
 
