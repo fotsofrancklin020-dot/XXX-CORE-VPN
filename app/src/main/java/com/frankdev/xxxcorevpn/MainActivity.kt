@@ -397,18 +397,20 @@ class MainActivity : Activity() {
             content.addView(view, LinearLayout.LayoutParams(-1, -2))
         }
         val host = field("Adresse IP ou hostname", SecurePreferenceStore.getString(this, "udp_server", "").orEmpty())
-        val ports = field("Port(s) UDP (ex. 36712 ou 10000-20000)", SecurePreferenceStore.getString(this, "udp_ports", "").orEmpty())
+        val listenerPort = field("Port d'écoute UDP du serveur (défaut 36712)", SecurePreferenceStore.getString(this, "udp_listener_port", "36712").orEmpty(), InputType.TYPE_CLASS_NUMBER)
+        val portRange = field("Plage de ports transférés (défaut 1-65535)", SecurePreferenceStore.getString(this, "udp_port_range", "1-65535").orEmpty())
         val username = field("Nom d'utilisateur", SecurePreferenceStore.getString(this, "udp_username", "").orEmpty())
         val password = field("Mot de passe", SecurePreferenceStore.getString(this, "udp_password", "").orEmpty(),
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         add(host)
-        add(ports)
+        add(listenerPort)
+        add(portRange)
         add(username)
         add(password)
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("UDP CUSTOM · COMPTE")
-            .setMessage("Adresse du serveur, port UDP et identifiants. Le profil est enregistré de façon chiffrée ; le moteur client compatible doit encore être intégré avant toute connexion.")
+            .setMessage("Adresse du serveur, port d'écoute UDP, plage transférée et identifiants. Le profil est chiffré ; le protocole client compatible doit encore être intégré.")
             .setView(ScrollView(this).apply { addView(content) })
             .setNegativeButton("ANNULER", null)
             .setPositiveButton("ENREGISTRER", null)
@@ -419,14 +421,16 @@ class MainActivity : Activity() {
                 try {
                     val config = com.frankdev.xxxcorevpn.engine.XxxUdpCustomConfig(
                         serverHost = host.text.toString(),
-                        serverPorts = ports.text.toString(),
+                        listenerPort = listenerPort.text.toString().toIntOrNull() ?: 0,
+                        portRange = portRange.text.toString(),
                         username = username.text.toString(),
                         password = password.text.toString()
                     ).validate()
 
                     SecurePreferenceStore.putStrings(this, mapOf(
                         "udp_server" to config.serverHost,
-                        "udp_ports" to config.serverPorts,
+                        "udp_listener_port" to config.listenerPort.toString(),
+                        "udp_port_range" to config.portRange,
                         "udp_username" to config.username,
                         "udp_password" to config.password
                     ))
@@ -1036,7 +1040,7 @@ class MainActivity : Activity() {
             SecurePreferenceStore.migrate(
                 this,
                 prefs,
-                setOf("subscription_url", "imported_vmess_outbound", "imported_vmess_name", "udp_server", "udp_ports", "udp_username", "udp_password")
+                setOf("subscription_url", "imported_vmess_outbound", "imported_vmess_name", "udp_server", "udp_ports", "udp_listener_port", "udp_port_range", "udp_username", "udp_password")
             )
         } catch (error: Exception) {
             // Fail closed: never start the VPN UI while sensitive legacy data
@@ -1960,6 +1964,8 @@ class MainActivity : Activity() {
                     "imported_vmess_name",
                     "udp_server",
                     "udp_ports",
+                    "udp_listener_port",
+                    "udp_port_range",
                     "udp_username",
                     "udp_password",
                 ).forEach { SecurePreferenceStore.remove(this, it) }
@@ -2283,7 +2289,8 @@ class MainActivity : Activity() {
                 "udp_server" to if (hasUdpConfig) payload.optString("udp_server", "") else null,
                 "udp_username" to if (hasUdpConfig) payload.optString("udp_username", "") else null,
                 "udp_password" to if (hasUdpConfig) payload.optString("udp_password", "") else null,
-                "udp_ports" to if (hasUdpConfig) payload.optString("udp_ports", "") else null
+                "udp_listener_port" to if (hasUdpConfig) payload.optString("udp_listener_port", "36712") else null,
+                "udp_port_range" to if (hasUdpConfig) payload.optString("udp_port_range", "1-65535") else null
             )
         )
 
