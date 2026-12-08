@@ -381,7 +381,7 @@ class MainActivity : Activity() {
     private fun showUdpCustomEditor() {
         val density = resources.displayMetrics.density
         val savedServer = SecurePreferenceStore.getString(this, "udp_server", "").orEmpty()
-        val savedPorts = SecurePreferenceStore.getString(this, "udp_port_range", "1-65535").orEmpty()
+        val savedPorts = SecurePreferenceStore.getString(this, "udp_ports", SecurePreferenceStore.getString(this, "udp_port_range", "1-65535")).orEmpty()
         val initialServerHostPort = when {
             savedServer.isBlank() -> ""
             savedServer.startsWith("[") && savedServer.contains("]:") -> savedServer
@@ -440,14 +440,19 @@ class MainActivity : Activity() {
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(android.graphics.Color.LTGRAY)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 try {
+                    val endpoint = com.frankdev.xxxcorevpn.engine.XxxUdpCustomConfig.fromServerHostPort(
+                        serverHostPort.text.toString()
+                    )
                     val config = com.frankdev.xxxcorevpn.engine.XxxUdpCustomConfig(
-                        serverHostPort = serverHostPort.text.toString(),
+                        serverHost = endpoint.host,
+                        serverPorts = endpoint.ports,
                         username = username.text.toString(),
                         password = password.text.toString()
                     ).validate()
 
                     SecurePreferenceStore.putStrings(this, mapOf(
-                        "udp_server" to config.serverHostPort,
+                        "udp_server" to config.serverHost,
+                        "udp_ports" to config.serverPorts,
                         "udp_username" to config.username,
                         "udp_password" to config.password
                     ))
@@ -2297,17 +2302,29 @@ class MainActivity : Activity() {
         val editor = prefs.edit()
 
         val hasUdpConfig = payload.has("udp_server")
+        val importedUdp = if (hasUdpConfig) {
+            val endpoint = com.frankdev.xxxcorevpn.engine.XxxUdpCustomConfig.fromServerHostPort(
+                payload.optString("udp_server", ""),
+                payload.optString("udp_ports", payload.optString("udp_port_range", "1-65535"))
+            )
+            com.frankdev.xxxcorevpn.engine.XxxUdpCustomConfig(
+                serverHost = endpoint.host,
+                serverPorts = endpoint.ports,
+                username = payload.optString("udp_username", ""),
+                password = payload.optString("udp_password", "")
+            ).validate()
+        } else null
+
         SecurePreferenceStore.putStrings(
             this,
             mapOf(
                 "subscription_url" to payload.optString("subscription_url", ""),
                 "imported_vmess_outbound" to payload.optString("imported_vmess_outbound", ""),
                 "imported_vmess_name" to payload.optString("imported_vmess_name", ""),
-                "udp_server" to if (hasUdpConfig) payload.optString("udp_server", "") else null,
-                "udp_username" to if (hasUdpConfig) payload.optString("udp_username", "") else null,
-                "udp_password" to if (hasUdpConfig) payload.optString("udp_password", "") else null,
-                "udp_listener_port" to null,
-                "udp_port_range" to null
+                "udp_server" to importedUdp?.serverHost,
+                "udp_ports" to importedUdp?.serverPorts,
+                "udp_username" to importedUdp?.username,
+                "udp_password" to importedUdp?.password
             )
         )
 
