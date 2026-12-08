@@ -563,6 +563,7 @@ class MainActivity : Activity() {
                     } catch (error: Exception) {
                         Toast.makeText(this, error.message ?: "Impossible d’ouvrir les paramètres VMess.", Toast.LENGTH_LONG).show()
                     }
+                }
                 .setNegativeButton("RETOUR", null)
                 .show()
         }
