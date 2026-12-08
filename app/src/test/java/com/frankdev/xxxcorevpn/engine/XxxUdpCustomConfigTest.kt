@@ -5,42 +5,47 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class XxxUdpCustomConfigTest {
-    private fun valid(host: String = "173.214.164.104", ports: String = "1-65535") =
+    private fun valid(host: String = "173.214.164.104", range: String = "1-65535", listener: Int = 36712) =
         XxxUdpCustomConfig(
             serverHost = host,
-            serverPorts = ports,
+            listenerPort = listener,
+            portRange = range,
             username = "test-user",
             password = "test-password"
         )
 
-    @Test fun acceptsIpv4AndFullPortRange() {
+    @Test fun separatesListenerPortFromForwardedPortRange() {
         val config = valid().validate()
-        assertEquals("173.214.164.104", config.serverHost)
-        assertEquals("1-65535", config.serverPorts)
+        assertEquals(36712, config.listenerPort)
+        assertEquals("1-65535", config.portRange)
+    }
+
+    @Test fun acceptsExplicitListenerPortAndPortList() {
+        val config = valid(range = "53,443,10000-20000", listener = 5300).validate()
+        assertEquals(5300, config.listenerPort)
+        assertEquals("53,443,10000-20000", config.portRange)
     }
 
     @Test fun acceptsHostnameAndNormalizesIdn() {
-        val config = valid(host = "täst.example").validate()
-        assertEquals("xn--tst-qla.example", config.serverHost)
+        assertEquals("xn--tst-qla.example", valid(host = "täst.example").validate().serverHost)
     }
 
     @Test fun acceptsIpv6Literal() {
         assertEquals("2001:db8::1", valid(host = "2001:db8::1").validate().serverHost)
     }
 
-    @Test fun rejectsInvalidHostAndPorts() {
+    @Test fun rejectsInvalidHostListenerAndRanges() {
         assertThrows(IllegalArgumentException::class.java) { valid(host = "bad host").validate() }
-        assertThrows(IllegalArgumentException::class.java) { valid(ports = "0-65535").validate() }
-        assertThrows(IllegalArgumentException::class.java) { valid(ports = "65536").validate() }
-        assertThrows(IllegalArgumentException::class.java) { valid(ports = "100-10").validate() }
+        assertThrows(IllegalArgumentException::class.java) { valid(listener = 0).validate() }
+        assertThrows(IllegalArgumentException::class.java) { valid(listener = 65536).validate() }
+        assertThrows(IllegalArgumentException::class.java) { valid(range = "0-65535").validate() }
+        assertThrows(IllegalArgumentException::class.java) { valid(range = "65536").validate() }
+        assertThrows(IllegalArgumentException::class.java) { valid(range = "100-10").validate() }
+        assertThrows(IllegalArgumentException::class.java) { valid(range = "53,,80").validate() }
     }
 
     @Test fun rejectsMissingCredentials() {
-        assertThrows(IllegalArgumentException::class.java) {
-            valid().copy(username = "").validate()
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            valid().copy(password = "").validate()
-        }
+        assertThrows(IllegalArgumentException::class.java) { valid().copy(username = "").validate() }
+        assertThrows(IllegalArgumentException::class.java) { valid().copy(password = "").validate() }
     }
 }
