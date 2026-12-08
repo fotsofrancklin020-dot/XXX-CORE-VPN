@@ -37,6 +37,7 @@ import android.view.animation.LinearInterpolator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.frankdev.xxxcorevpn.engine.XxxXrayConfigBuilder
 import org.json.JSONObject
 
 class MainActivity : Activity() {
@@ -456,7 +457,7 @@ class MainActivity : Activity() {
                     val alterValue = alterId.text.toString().trim().toIntOrNull()
                     val securityValue = security.text.toString().trim().ifBlank { "auto" }
                     require(serverValue.isNotBlank() && !serverValue.any { it.isWhitespace() }) { "Adresse serveur invalide." }
-                    require(portValue in 1..65535) { "Le port doit être compris entre 1 et 65535." }
+                    require(portValue != null && portValue in 1..65535) { "Le port doit être compris entre 1 et 65535." }
                     require(uuidValue.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))) { "UUID invalide." }
                     require(alterValue != null && alterValue >= 0) { "Alter ID invalide." }
                     val outbound = JSONObject()
