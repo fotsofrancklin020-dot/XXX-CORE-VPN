@@ -139,8 +139,8 @@ func (e *Engine) TrafficStats() (int64, int64, error) {
 	if !ok || manager == nil {
 		return 0, 0, fmt.Errorf("Xray statistics manager unavailable")
 	}
-	up, _ := manager.GetCounter("inbound>>>xxx-tun>>>traffic>>>uplink")
-	down, _ := manager.GetCounter("inbound>>>xxx-tun>>>traffic>>>downlink")
+	up := manager.GetCounter("inbound>>>xxx-tun>>>traffic>>>uplink")
+	down := manager.GetCounter("inbound>>>xxx-tun>>>traffic>>>downlink")
 	var upValue, downValue int64
 	if up != nil { upValue = up.Value() }
 	if down != nil { downValue = down.Value() }
