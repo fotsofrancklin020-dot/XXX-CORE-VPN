@@ -51,6 +51,11 @@ object XxxXrayConfigBuilder {
             ))
             .put("streamSettings", buildStreamSettings(outbound))
 
+        val blocked = JSONObject()
+            .put("tag", "blocked")
+            .put("protocol", "blackhole")
+            .put("settings", JSONObject())
+
         val socksInbound = JSONObject()
             .put("tag", "xxx-socks")
             .put("listen", SOCKS_HOST)
