@@ -946,8 +946,10 @@ object VmessLinkParser {
             "ws", "websocket" -> "ws"
             "h2", "http" -> "http"
             "grpc" -> "grpc"
-            "quic" -> "quic"
             "httpupgrade" -> "httpupgrade"
+            "quic" -> throw IllegalArgumentException(
+                "Transport QUIC non pris en charge par le moteur VMess actuel."
+            )
             else -> throw IllegalArgumentException(
                 "Transport non pris en charge : $value"
             )
