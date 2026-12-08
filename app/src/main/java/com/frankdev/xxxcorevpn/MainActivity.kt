@@ -374,6 +374,88 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * UDP Custom profile editor. Credentials are encrypted by Android Keystore.
+     * The profile is saved for later runtime integration; it cannot start a tunnel yet.
+     */
+    private fun showUdpCustomEditor() {
+        val density = resources.displayMetrics.density
+        fun field(label: String, value: String = "", type: Int = InputType.TYPE_CLASS_TEXT): EditText =
+            EditText(this).apply {
+                hint = label
+                setSingleLine(true)
+                setText(value)
+                inputType = type
+                textSize = 14f
+            }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * density).toInt(), (8 * density).toInt(), (20 * density).toInt(), (8 * density).toInt())
+        }
+        fun add(view: EditText) {
+            content.addView(view, LinearLayout.LayoutParams(-1, -2))
+        }
+        val host = field("Adresse IP ou hostname", SecurePreferenceStore.getString(this, "udp_server", "").orEmpty())
+        val ports = field("Ports / plage (ex. 1-65535)", SecurePreferenceStore.getString(this, "udp_ports", "1-65535").orEmpty())
+        val username = field("Nom d'utilisateur", SecurePreferenceStore.getString(this, "udp_username", "").orEmpty())
+        val password = field("Mot de passe", SecurePreferenceStore.getString(this, "udp_password", "").orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val sni = field("SNI facultatif", SecurePreferenceStore.getString(this, "udp_sni", "").orEmpty())
+        add(host)
+        add(ports)
+        add(username)
+        add(password)
+        add(sni)
+
+        val allowInsecure = CheckBox(this).apply {
+            text = "Autoriser les certificats TLS non vérifiés"
+            isChecked = false
+        }
+        content.addView(allowInsecure)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("UDP CUSTOM · CONFIGURATION")
+            .setMessage("IP ou hostname · ports · identifiants · SNI facultatif. Aucun payload HTTP n'est requis.")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setNegativeButton("ANNULER", null)
+            .setPositiveButton("ENREGISTRER", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    val config = com.frankdev.xxxcorevpn.engine.XxxUdpCustomConfig(
+                        serverHost = host.text.toString(),
+                        serverPorts = ports.text.toString(),
+                        username = username.text.toString(),
+                        password = password.text.toString(),
+                        sni = sni.text.toString().takeIf { it.isNotBlank() },
+                        allowInsecure = allowInsecure.isChecked
+                    ).validate()
+
+                    SecurePreferenceStore.putStrings(this, mapOf(
+                        "udp_server" to config.serverHost,
+                        "udp_ports" to config.serverPorts,
+                        "udp_username" to config.username,
+                        "udp_password" to config.password,
+                        "udp_sni" to (config.sni ?: ""),
+                        "udp_allow_insecure" to config.allowInsecure.toString()
+                    ))
+                    getPreferences(MODE_PRIVATE).edit()
+                        .putString("custom_setup_protocol", "UDP CUSTOM")
+                        .putString("custom_setup_variant", "UDP Custom")
+                        .apply()
+                    dialog.dismiss()
+                    Toast.makeText(this, "Profil UDP Custom enregistré de façon chiffrée.", Toast.LENGTH_LONG).show()
+                } catch (error: Exception) {
+                    Toast.makeText(this, error.message ?: "Configuration UDP Custom invalide.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun showVmessEditor(variant: String) {
         val density = resources.displayMetrics.density
         val existingRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
@@ -546,6 +628,13 @@ class MainActivity : Activity() {
                 .setTitle("$protocol · MOYENS DE TRANSPORT")
                 .setItems(variants.toTypedArray()) { dialog, which ->
                     val variant = variants[which]
+                    if (protocol == "UDP CUSTOM") {
+                        prefs.edit().putString("custom_setup_protocol", protocol)
+                            .putString("custom_setup_variant", variant).apply()
+                        dialog.dismiss()
+                        showUdpCustomEditor()
+                        return@setItems
+                    }
                     if (protocol != "VMESS") {
                         AlertDialog.Builder(this)
                             .setTitle("$protocol · À INTÉGRER")
@@ -2394,6 +2483,17 @@ class MainActivity : Activity() {
             Toast.makeText(
                 this,
                 "Cette configuration signée a expiré. Importe un fichier valide.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val selectedProtocol = prefs.getString("custom_setup_protocol", "").orEmpty()
+        if (selectedProtocol == "UDP CUSTOM") {
+            status.text = "UDP CUSTOM configuré · moteur natif en attente"
+            Toast.makeText(
+                this,
+                "Profil UDP Custom enregistré. Le client de transport UDP Custom n'est pas encore intégré ; aucune fausse connexion ne sera lancée.",
                 Toast.LENGTH_LONG
             ).show()
             return
