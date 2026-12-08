@@ -75,7 +75,7 @@ jobs:
           gomobile init
           cd native/xraymobile
           go mod tidy
-          gomobile bind -v -androidapi 29 -target=android/arm64 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' -o ../../app/libs/xxx-core-xray.aar ./
+          gomobile bind -v -androidapi 24 -target=android/arm64 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' -o ../../app/libs/xxx-core-xray.aar ./
           test -s ../../app/libs/xxx-core-xray.aar
           sha256sum ../../app/libs/xxx-core-xray.aar
 
