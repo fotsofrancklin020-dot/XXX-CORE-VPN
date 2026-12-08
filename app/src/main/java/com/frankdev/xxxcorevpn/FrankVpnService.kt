@@ -310,7 +310,11 @@ class FrankVpnService : VpnService() {
         if (connectionReady) return
         val bridge = tunBridge ?: return
         val stats = runCatching { bridge.stats() }.getOrNull() ?: return
+        val xrayUpload = xrayRuntime?.uplinkBytes() ?: 0L
+        val xrayDownload = xrayRuntime?.downlinkBytes() ?: 0L
+        // Require real VMess outbound traffic in both directions, not only TUN bridge activity.
         if (stats.txBytes <= 0L || stats.rxBytes <= 0L) return
+        if (xrayUpload <= 0L || xrayDownload <= 0L) return
         if (xrayRuntime?.isRunning() != true || bridge.isRunning().not()) return
 
         connectionReady = true
