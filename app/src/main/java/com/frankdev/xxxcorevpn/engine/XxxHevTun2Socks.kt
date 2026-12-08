@@ -1,6 +1,7 @@
 package com.frankdev.xxxcorevpn.engine
 
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import hev.htproxy.TProxyService
 import java.io.Closeable
 import java.io.File
@@ -52,10 +53,25 @@ class XxxHevTun2Socks(
         file.writeText(yaml)
 
         check(TProxyService.TProxyStartService(file.absolutePath, tun.fd)) {
-            "Impossible de démarrer le pont TUN/SOCKS5"
+            "Impossible de créer le thread natif du pont TUN/SOCKS5"
         }
         configFile = file
         started = true
+
+        // JNI returns as soon as pthread_create succeeds. The native worker can
+        // still fail while parsing YAML or initializing the TUN/lwIP stack.
+        // Require the worker to remain alive for a short stabilization window.
+        try {
+            repeat(10) {
+                check(TProxyService.TProxyIsRunning()) {
+                    "Le moteur natif Hev s'est arrêté pendant son initialisation (configuration ou TUN)"
+                }
+                SystemClock.sleep(100L)
+            }
+        } catch (error: Throwable) {
+            runCatching { close() }
+            throw error
+        }
     }
 
     fun isRunning(): Boolean = started && TProxyService.TProxyIsRunning()
