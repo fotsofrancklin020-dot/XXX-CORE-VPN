@@ -1,15 +1,15 @@
 package com.frankdev.xxxcorevpn.engine
 
-import org.json.JSONObject
 import java.net.IDN
 import java.net.Inet6Address
 import java.net.InetAddress
 
 /**
- * Validated account/settings model for the ePro Dev UDP Custom wire protocol.
+ * Validated local profile model for an HTTP Custom UDP Custom account.
  *
- * This is configuration groundwork only. It does not implement the UDP Custom
- * handshake or packet tunnel; a compatible client transport is still required.
+ * The public ePro Dev repository distributes a server-side binary and scripts,
+ * not an Android client SDK or a documented client handshake. This model only
+ * validates and stores profile fields; it does not implement the wire protocol.
  */
 data class XxxUdpCustomConfig(
     val serverHost: String,
@@ -44,36 +44,6 @@ data class XxxUdpCustomConfig(
             username = username.trim(),
             sni = sni?.trim()?.takeIf { it.isNotEmpty() }
         )
-    }
-
-    /**
-     * Produces the documented HTTP Custom UDP Custom configuration shape.
-     * This JSON is not itself a runnable Android tunnel.
-     */
-    fun toHttpCustomJson(): JSONObject {
-        val config = validate()
-        val account = JSONObject()
-            .put("server_host", config.serverHost)
-            .put("server_ports", config.serverPorts)
-            .put("username", config.username)
-            .put("password", config.password)
-
-        val tls = JSONObject()
-            .put("auto_sni", false)
-            .put("allow_insecure", config.allowInsecure)
-        config.sni?.let { tls.put("sni", it) }
-
-        val settings = JSONObject()
-            .put("rx_speed_mbps", config.rxSpeedMbps)
-            .put("tx_speed_mbps", config.txSpeedMbps)
-            .put("receive_window", config.receiveWindow)
-            .put("udp_idle_timeout_seconds", config.udpIdleTimeoutSeconds)
-            .put("disable_path_mtu_discovery", config.disablePathMtuDiscovery)
-
-        return JSONObject()
-            .put("account", account)
-            .put("tls", tls)
-            .put("settings", settings)
     }
 
     companion object {
