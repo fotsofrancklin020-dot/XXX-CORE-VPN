@@ -3,6 +3,8 @@ package com.frankdev.xxxcorevpn.engine
 import android.net.VpnService
 import java.io.Closeable
 import java.lang.reflect.Proxy
+import java.net.InetSocketAddress
+import java.net.Socket
 
 /**
  * Small reflection boundary around gomobile-generated Java bindings.
@@ -47,11 +49,45 @@ class XxxXrayRuntime(
 
         val instance = factory.invoke(null, protector)
             ?: error("Xray NewEngine a retourné une instance vide")
-        invoke(instance, "start", configJson)
-        check(invoke(instance, "isRunning") as? Boolean == true) {
-            "Le moteur Xray n'a pas confirmé son démarrage"
-        }
         engine = instance
+        try {
+            invoke(instance, "start", configJson)
+            check(invoke(instance, "isRunning") as? Boolean == true) {
+                "Le moteur Xray n'a pas confirmé son démarrage"
+            }
+            awaitSocksInboundReady(5_000L)
+        } catch (error: Throwable) {
+            runCatching { invoke(instance, "stop") }
+            engine = null
+            throw error
+        }
+    }
+
+    /**
+     * Confirms that Xray's loopback SOCKS5 listener accepts a local TCP connection.
+     * This checks the inbound independently from the TUN bridge.
+     */
+    private fun awaitSocksInboundReady(timeoutMs: Long) {
+        val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
+        var lastError: Throwable? = null
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            try {
+                Socket().use { socket ->
+                    socket.connect(
+                        InetSocketAddress(XxxXrayConfigBuilder.SOCKS_HOST, XxxXrayConfigBuilder.SOCKS_PORT),
+                        300
+                    )
+                }
+                return
+            } catch (error: Throwable) {
+                lastError = error
+                android.os.SystemClock.sleep(100L)
+            }
+        }
+        throw IllegalStateException(
+            "Le SOCKS5 local Xray ne répond pas sur ${XxxXrayConfigBuilder.SOCKS_HOST}:${XxxXrayConfigBuilder.SOCKS_PORT}",
+            lastError
+        )
     }
 
     fun isRunning(): Boolean {
