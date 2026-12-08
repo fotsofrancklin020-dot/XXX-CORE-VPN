@@ -73,11 +73,10 @@ class XxxXrayRuntime(
         while (android.os.SystemClock.elapsedRealtime() < deadline) {
             try {
                 Socket().use { socket ->
-                    // The VPN default route is already installed. Protect this
-                    // local probe so it cannot be captured by the TUN itself.
-                    check(vpnService.protect(socket)) {
-                        "Impossible de protéger le socket de diagnostic Xray contre la boucle VPN"
-                    }
+                    // 127.0.0.1 is loopback and stays on the local host route.
+                    // Do not call VpnService.protect() here: an unconnected Socket
+                    // may not yet have a native descriptor, causing protect() to fail
+                    // before the SOCKS listener is even tested.
                     socket.connect(
                         InetSocketAddress(XxxXrayConfigBuilder.SOCKS_HOST, XxxXrayConfigBuilder.SOCKS_PORT),
                         500
