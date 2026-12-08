@@ -408,7 +408,7 @@ class MainActivity : Activity() {
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("UDP CUSTOM · COMPTE")
-            .setMessage("Adresse du serveur, port UDP et identifiants. Le serveur ePro Dev fonctionne en relais UDP ; aucun payload HTTP, SNI ou TLS personnalisé n'est demandé.")
+            .setMessage("Adresse du serveur, port UDP et identifiants. Le profil est enregistré de façon chiffrée ; le moteur client compatible doit encore être intégré avant toute connexion.")
             .setView(ScrollView(this).apply { addView(content) })
             .setNegativeButton("ANNULER", null)
             .setPositiveButton("ENREGISTRER", null)
