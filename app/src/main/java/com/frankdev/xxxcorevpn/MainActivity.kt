@@ -410,7 +410,7 @@ class MainActivity : Activity() {
 
         val allowInsecure = CheckBox(this).apply {
             text = "Autoriser les certificats TLS non vérifiés"
-            isChecked = false
+            isChecked = SecurePreferenceStore.getString(this, "udp_allow_insecure", "false") == "true"
         }
         content.addView(allowInsecure)
 
@@ -1048,7 +1048,7 @@ class MainActivity : Activity() {
             SecurePreferenceStore.migrate(
                 this,
                 prefs,
-                setOf("subscription_url", "imported_vmess_outbound", "imported_vmess_name", "udp_server", "udp_username", "udp_password", "udp_sni")
+                setOf("subscription_url", "imported_vmess_outbound", "imported_vmess_name", "udp_server", "udp_ports", "udp_username", "udp_password", "udp_sni", "udp_allow_insecure")
             )
         } catch (error: Exception) {
             // Fail closed: never start the VPN UI while sensitive legacy data
@@ -1971,9 +1971,11 @@ class MainActivity : Activity() {
                     "imported_vmess_outbound",
                     "imported_vmess_name",
                     "udp_server",
+                    "udp_ports",
                     "udp_username",
                     "udp_password",
-                    "udp_sni"
+                    "udp_sni",
+                    "udp_allow_insecure"
                 ).forEach { SecurePreferenceStore.remove(this, it) }
                 getSharedPreferences("xxx_core_access", MODE_PRIVATE)
                     .edit()
@@ -2295,7 +2297,9 @@ class MainActivity : Activity() {
                 "udp_server" to if (hasUdpConfig) payload.optString("udp_server", "") else null,
                 "udp_username" to if (hasUdpConfig) payload.optString("udp_username", "") else null,
                 "udp_password" to if (hasUdpConfig) payload.optString("udp_password", "") else null,
-                "udp_sni" to if (hasUdpConfig) payload.optString("udp_sni", "") else null
+                "udp_sni" to if (hasUdpConfig) payload.optString("udp_sni", "") else null,
+                "udp_ports" to if (hasUdpConfig) payload.optString("udp_ports", "") else null,
+                "udp_allow_insecure" to if (hasUdpConfig) payload.optString("udp_allow_insecure", "false") else null
             )
         )
 
