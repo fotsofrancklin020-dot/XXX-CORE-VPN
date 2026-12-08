@@ -5,14 +5,18 @@ import java.net.Inet6Address
 import java.net.InetAddress
 
 /**
- * Local account profile for HTTP Custom UDP Custom.
+ * Account profile for the HTTP Custom UDP Custom server.
  *
- * This validates the endpoint and credentials only. The upstream project
- * publishes a Linux server binary, not an Android client implementation.
+ * listenerPort is the server's client-facing UDP listener (36712 by default).
+ * portRange is the account's forwarded destination UDP port range (1-65535).
+ * They are separate concepts and must never be interchanged.
+ *
+ * This model does not implement the proprietary UDP Custom handshake.
  */
 data class XxxUdpCustomConfig(
     val serverHost: String,
-    val serverPorts: String,
+    val listenerPort: Int = DEFAULT_LISTENER_PORT,
+    val portRange: String = DEFAULT_PORT_RANGE,
     val username: String,
     val password: String
 ) {
@@ -20,18 +24,21 @@ data class XxxUdpCustomConfig(
         require(isValidServerHost(serverHost)) {
             "Le serveur doit être une adresse IP ou un hostname valide"
         }
-        validatePorts(serverPorts)
+        require(listenerPort in 1..65535) { "Port d'écoute serveur invalide" }
+        validatePortRange(portRange)
         require(username.isNotBlank()) { "Identifiant UDP Custom manquant" }
         require(password.isNotBlank()) { "Mot de passe UDP Custom manquant" }
         return copy(
             serverHost = normalizeServerHost(serverHost),
-            serverPorts = serverPorts.trim(),
+            portRange = portRange.trim(),
             username = username.trim()
         )
     }
 
     companion object {
-        private const val MAX_PORT_SPEC_LENGTH = 4096
+        const val DEFAULT_LISTENER_PORT = 36712
+        const val DEFAULT_PORT_RANGE = "1-65535"
+        private const val MAX_PORT_RANGE_LENGTH = 4096
 
         fun isValidServerHost(value: String): Boolean {
             val host = value.trim()
@@ -78,23 +85,23 @@ data class XxxUdpCustomConfig(
             else IDN.toASCII(unwrapped, IDN.USE_STD3_ASCII_RULES)
         }
 
-        private fun validatePorts(value: String) {
+        private fun validatePortRange(value: String) {
             val spec = value.trim()
-            require(spec.isNotEmpty()) { "Plage de ports requise" }
-            require(spec.length <= MAX_PORT_SPEC_LENGTH) { "Plage de ports trop longue" }
+            require(spec.isNotEmpty()) { "Plage de ports UDP requise" }
+            require(spec.length <= MAX_PORT_RANGE_LENGTH) { "Plage de ports trop longue" }
             spec.split(',').forEach { item ->
                 val part = item.trim()
                 require(part.isNotEmpty()) { "Entrée de port vide" }
                 val bounds = part.split('-')
-                require(bounds.size in 1..2) { "Format de port invalide" }
+                require(bounds.size in 1..2) { "Format de plage invalide" }
                 val first = bounds[0].toIntOrNull()
-                    ?: throw IllegalArgumentException("Port invalide")
+                    ?: throw IllegalArgumentException("Port de début invalide")
                 val last = if (bounds.size == 2) {
                     bounds[1].toIntOrNull()
-                        ?: throw IllegalArgumentException("Fin de plage invalide")
+                        ?: throw IllegalArgumentException("Port de fin invalide")
                 } else first
                 require(first in 1..65535 && last in 1..65535 && first <= last) {
-                    "Port ou plage hors limites (1-65535)"
+                    "Plage de ports hors limites (1-65535)"
                 }
             }
         }
