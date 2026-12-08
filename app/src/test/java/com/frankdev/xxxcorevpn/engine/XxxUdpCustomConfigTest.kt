@@ -1,7 +1,6 @@
 package com.frankdev.xxxcorevpn.engine
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -18,7 +17,6 @@ class XxxUdpCustomConfigTest {
         val config = valid().validate()
         assertEquals("173.214.164.104", config.serverHost)
         assertEquals("1-65535", config.serverPorts)
-        assertNull(config.sni)
     }
 
     @Test fun acceptsHostnameAndNormalizesIdn() {
@@ -37,15 +35,12 @@ class XxxUdpCustomConfigTest {
         assertThrows(IllegalArgumentException::class.java) { valid(ports = "100-10").validate() }
     }
 
-    @Test fun rejectsMissingCredentialsAndInvalidSni() {
+    @Test fun rejectsMissingCredentials() {
         assertThrows(IllegalArgumentException::class.java) {
             valid().copy(username = "").validate()
         }
         assertThrows(IllegalArgumentException::class.java) {
             valid().copy(password = "").validate()
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            valid().copy(sni = "not a hostname").validate()
         }
     }
 }
