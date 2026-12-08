@@ -75,6 +75,11 @@ object VmessLinkParser {
     fun parse(link: String): VmessConfig {
         val value = link.trim()
 
+        // Import natif d'un profil exporté par DarkTunnel.
+        if (value.startsWith("darktunnel://", true)) {
+            return parseDarkTunnelConfig(value)
+        }
+
         // Import direct du JSON Xray VMess.
         if (value.startsWith("{")) {
             val json = try {
@@ -114,6 +119,85 @@ object VmessLinkParser {
         }
 
         return parseUrlConfig(value)
+    }
+
+    /**
+     * DarkTunnel exports a Base64 JSON envelope. Its VMess payload stores
+     * the WebSocket Host and TLS SNI separately; never collapse these fields.
+     * The shared DarkTunnel export does not serialize TLS/alterId/cipher,
+     * so TLS is inferred only for this 443 WebSocket profile convention.
+     */
+    private fun parseDarkTunnelConfig(link: String): VmessConfig {
+        val payload = link.substringAfter("://").trim()
+            .replace('-', '+').replace('_', '/')
+        require(payload.isNotBlank()) { "Export DarkTunnel vide." }
+        val padded = payload + "=".repeat((4 - payload.length % 4) % 4)
+        val decoded = try {
+            Base64.decode(padded, Base64.DEFAULT).toString(Charsets.UTF_8)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("Export DarkTunnel Base64 invalide.")
+        }
+        val envelope = try {
+            JSONObject(decoded)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("Export DarkTunnel JSON invalide.")
+        }
+        require(envelope.optString("type").equals("VMESS", true)) {
+            "Cet export DarkTunnel n'est pas un profil VMess."
+        }
+        val tunnel = envelope.optJSONObject("vmessTunnelConfig")
+            ?: throw IllegalArgumentException("Configuration VMess DarkTunnel absente.")
+        val core = tunnel.optJSONObject("v2rayConfig")
+            ?: throw IllegalArgumentException("Paramètres V2Ray DarkTunnel absents.")
+
+        val server = core.optString("host").trim()
+        val port = core.optInt("port", -1)
+        val uuid = core.optString("uuid").trim()
+        validateServer(server, port, uuid)
+
+        val sni = core.optString("serverNameIndication").trim()
+        val wsPath = core.optString("wsPath").ifBlank { "/" }
+        val wsHost = core.optString("wsHeaderHost").trim()
+        require(wsPath.startsWith("/")) {
+            "Path WebSocket DarkTunnel invalide."
+        }
+
+        // DarkTunnel's shared export omits these fields. The supplied
+        // reference profile is WS over port 443 with TLS enabled.
+        val tlsEnabled = core.optBoolean("tls", port == 443)
+        val transport = JSONObject()
+            .put("type", "ws")
+            .put("path", wsPath)
+        if (wsHost.isNotBlank()) {
+            transport.put("headers", JSONObject().put("Host", wsHost))
+        }
+
+        val tls = JSONObject().put("enabled", tlsEnabled)
+        if (tlsEnabled && sni.isNotBlank()) {
+            tls.put("server_name", sni)
+        }
+
+        return VmessConfig(
+            name = envelope.optString("name", "DarkTunnel VMess"),
+            server = server,
+            port = port,
+            uuid = uuid,
+            alterId = core.optInt("alterId", 0),
+            security = core.optString("security", "auto").ifBlank { "auto" },
+            transport = "ws",
+            rawHttp = false,
+            path = wsPath,
+            host = wsHost,
+            tlsEnabled = tlsEnabled,
+            serverName = if (tlsEnabled) sni else "",
+            alpn = emptyList(),
+            allowInsecure = false,
+            fingerprint = "",
+            cipherSuites = emptyList(),
+            globalPadding = false,
+            authenticatedLength = false,
+            packetEncoding = ""
+        )
     }
 
     // Import JSON Xray VMess.
