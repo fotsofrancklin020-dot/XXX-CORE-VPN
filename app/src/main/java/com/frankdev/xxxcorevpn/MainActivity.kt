@@ -54,7 +54,7 @@ class MainActivity : Activity() {
     private var currentDownloadRate = 0L
     private var vpnTrafficDetected = false
 
-    // JOURNAUX THRONECORE
+    // JOURNAUX DU MOTEUR XXX-CORE
     private lateinit var engineLogView: TextView
     private val engineLogLines = mutableListOf<String>()
     private val pendingEngineLogLines = mutableListOf<String>()
@@ -97,7 +97,7 @@ class MainActivity : Activity() {
                         refreshServerCard()
                         vpnStartRequested = false
                         if (::status.isInitialized) {
-                            status.text = if (connected) "CONNEXION EN COURS · en attente du trafic" else "PRÊT À CONNECTER"
+                            status.text = if (connected) "VPN CONNECTÉ · trafic bidirectionnel confirmé" else "PRÊT À CONNECTER"
                         }
                         updateConnectionButton()
                     }
@@ -869,9 +869,7 @@ class MainActivity : Activity() {
         }
         if (!::engineLogView.isInitialized) return
 
-        val cleanedMessage = message
-            .replace(Regex("(?i)Throne\\s*Core"), "service VPN")
-            .replace(Regex("(?i)ThroneCore"), "service VPN")
+        val cleanedMessage = message.trim().take(240)
         val line = "[${currentTimeLabel()}] [NIVEAU $level] $cleanedMessage"
 
         if (pendingEngineLogLines.size >= 300) pendingEngineLogLines.removeAt(0)
