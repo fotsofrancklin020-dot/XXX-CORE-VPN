@@ -99,6 +99,28 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Set up Go for XXX-CORE Xray engine
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.0'
+          cache: true
+          cache-dependency-path: native/xraymobile/go.mod
+
+      - name: Build XXX-CORE Xray Android library (ARM64)
+        shell: bash
+        env:
+          ANDROID_NDK_HOME: ${{ github.workspace }}/android-ndk-r27d
+        run: |
+          set -euo pipefail
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261117202452-47699113848a
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          gomobile init
+          cd native/xraymobile
+          go mod tidy
+          gomobile bind -v -androidapi 29 -target=android/arm64 -trimpath -ldflags='-s -w -buildid= -checklinkname=0' -o ../../app/libs/xxx-core-xray.aar ./
+          test -s ../../app/libs/xxx-core-xray.aar
+          sha256sum ../../app/libs/xxx-core-xray.aar
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
