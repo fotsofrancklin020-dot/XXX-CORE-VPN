@@ -5,13 +5,10 @@ import java.net.Inet6Address
 import java.net.InetAddress
 
 /**
- * Account profile for the HTTP Custom UDP Custom server.
- *
- * listenerPort is the server's client-facing UDP listener (36712 by default).
- * portRange is the account's forwarded destination UDP port range (1-65535).
- * They are separate concepts and must never be interchanged.
- *
- * This model does not implement the proprietary UDP Custom handshake.
+ * HTTP Custom UDP Custom account settings.
+ * listenerPort is the client-facing server listener (default 36712).
+ * portRange is the forwarded destination-port range (default 1-65535).
+ * These values are distinct. This model does not implement the proprietary wire protocol.
  */
 data class XxxUdpCustomConfig(
     val serverHost: String,
@@ -21,9 +18,7 @@ data class XxxUdpCustomConfig(
     val password: String
 ) {
     fun validate(): XxxUdpCustomConfig {
-        require(isValidServerHost(serverHost)) {
-            "Le serveur doit être une adresse IP ou un hostname valide"
-        }
+        require(isValidServerHost(serverHost)) { "Le serveur doit être une adresse IP ou un hostname valide" }
         require(listenerPort in 1..65535) { "Port d'écoute serveur invalide" }
         validatePortRange(portRange)
         require(username.isNotBlank()) { "Identifiant UDP Custom manquant" }
@@ -43,46 +38,31 @@ data class XxxUdpCustomConfig(
         fun isValidServerHost(value: String): Boolean {
             val host = value.trim()
             if (host.isEmpty() || host.length > 253 || host.any { it.isWhitespace() }) return false
-            val unwrapped = if (host.startsWith("[") && host.endsWith("]")) {
-                host.substring(1, host.length - 1)
-            } else host
+            val unwrapped = if (host.startsWith("[") && host.endsWith("]")) host.substring(1, host.length - 1) else host
             if (unwrapped.contains(':')) {
-                return try {
-                    InetAddress.getByName(unwrapped) is Inet6Address
-                } catch (_: Exception) {
-                    false
-                }
+                return try { InetAddress.getByName(unwrapped) is Inet6Address } catch (_: Exception) { false }
             }
             if (unwrapped.matches(Regex("[0-9.]+"))) {
                 val parts = unwrapped.split(".")
-                return parts.size == 4 && parts.all {
-                    it.toIntOrNull()?.let { octet -> octet in 0..255 } == true
-                }
+                return parts.size == 4 && parts.all { it.toIntOrNull()?.let { octet -> octet in 0..255 } == true }
             }
             return isValidHostname(unwrapped)
         }
 
         private fun isValidHostname(value: String): Boolean {
-            if (value.isBlank() || value.length > 253 || value.startsWith(".") || value.endsWith(".")) {
-                return false
-            }
+            if (value.isBlank() || value.length > 253 || value.startsWith(".") || value.endsWith(".")) return false
             return try {
                 IDN.toASCII(value, IDN.USE_STD3_ASCII_RULES).split(".").all { label ->
                     label.isNotEmpty() && label.length <= 63 &&
                         label.first().isLetterOrDigit() && label.last().isLetterOrDigit()
                 }
-            } catch (_: IllegalArgumentException) {
-                false
-            }
+            } catch (_: IllegalArgumentException) { false }
         }
 
         private fun normalizeServerHost(value: String): String {
             val host = value.trim()
-            val unwrapped = if (host.startsWith("[") && host.endsWith("]")) {
-                host.substring(1, host.length - 1)
-            } else host
-            return if (unwrapped.contains(':')) unwrapped
-            else IDN.toASCII(unwrapped, IDN.USE_STD3_ASCII_RULES)
+            val unwrapped = if (host.startsWith("[") && host.endsWith("]")) host.substring(1, host.length - 1) else host
+            return if (unwrapped.contains(':')) unwrapped else IDN.toASCII(unwrapped, IDN.USE_STD3_ASCII_RULES)
         }
 
         private fun validatePortRange(value: String) {
@@ -90,16 +70,11 @@ data class XxxUdpCustomConfig(
             require(spec.isNotEmpty()) { "Plage de ports UDP requise" }
             require(spec.length <= MAX_PORT_RANGE_LENGTH) { "Plage de ports trop longue" }
             spec.split(',').forEach { item ->
-                val part = item.trim()
-                require(part.isNotEmpty()) { "Entrée de port vide" }
-                val bounds = part.split('-')
-                require(bounds.size in 1..2) { "Format de plage invalide" }
-                val first = bounds[0].toIntOrNull()
-                    ?: throw IllegalArgumentException("Port de début invalide")
-                val last = if (bounds.size == 2) {
-                    bounds[1].toIntOrNull()
-                        ?: throw IllegalArgumentException("Port de fin invalide")
-                } else first
+                val bounds = item.trim().split('-')
+                require(item.trim().isNotEmpty() && bounds.size in 1..2) { "Format de plage invalide" }
+                val first = bounds[0].toIntOrNull() ?: throw IllegalArgumentException("Port de début invalide")
+                val last = if (bounds.size == 2) bounds[1].toIntOrNull()
+                    ?: throw IllegalArgumentException("Port de fin invalide") else first
                 require(first in 1..65535 && last in 1..65535 && first <= last) {
                     "Plage de ports hors limites (1-65535)"
                 }
