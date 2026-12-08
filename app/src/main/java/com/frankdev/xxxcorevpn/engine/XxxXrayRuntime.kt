@@ -55,7 +55,7 @@ class XxxXrayRuntime(
             check(invoke(instance, "isRunning") as? Boolean == true) {
                 "Le moteur Xray n'a pas confirmé son démarrage"
             }
-            awaitSocksInboundReady(5_000L)
+            awaitSocksInboundReady(10_000L)
         } catch (error: Throwable) {
             runCatching { invoke(instance, "stop") }
             engine = null
@@ -73,9 +73,14 @@ class XxxXrayRuntime(
         while (android.os.SystemClock.elapsedRealtime() < deadline) {
             try {
                 Socket().use { socket ->
+                    // The VPN default route is already installed. Protect this
+                    // local probe so it cannot be captured by the TUN itself.
+                    check(vpnService.protect(socket)) {
+                        "Impossible de protéger le socket de diagnostic Xray contre la boucle VPN"
+                    }
                     socket.connect(
                         InetSocketAddress(XxxXrayConfigBuilder.SOCKS_HOST, XxxXrayConfigBuilder.SOCKS_PORT),
-                        300
+                        500
                     )
                 }
                 return
@@ -85,7 +90,8 @@ class XxxXrayRuntime(
             }
         }
         throw IllegalStateException(
-            "Le SOCKS5 local Xray ne répond pas sur ${XxxXrayConfigBuilder.SOCKS_HOST}:${XxxXrayConfigBuilder.SOCKS_PORT}",
+            "Le SOCKS5 local Xray ne répond pas sur ${XxxXrayConfigBuilder.SOCKS_HOST}:${XxxXrayConfigBuilder.SOCKS_PORT} après ${timeoutMs} ms" +
+                (lastError?.message?.let { " : $it" } ?: ""),
             lastError
         )
     }
