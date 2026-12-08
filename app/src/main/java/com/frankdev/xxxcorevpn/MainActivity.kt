@@ -380,6 +380,15 @@ class MainActivity : Activity() {
      */
     private fun showUdpCustomEditor() {
         val density = resources.displayMetrics.density
+        val savedServer = SecurePreferenceStore.getString(this, "udp_server", "").orEmpty()
+        val savedPorts = SecurePreferenceStore.getString(this, "udp_port_range", "1-65535").orEmpty()
+        val initialServerHostPort = when {
+            savedServer.isBlank() -> ""
+            savedServer.startsWith("[") && savedServer.contains("]:") -> savedServer
+            savedServer.count { it == ':' } > 1 -> "[$savedServer]:$savedPorts"
+            savedServer.contains(":") -> savedServer
+            else -> "$savedServer:$savedPorts"
+        }
         fun field(label: String, value: String = "", type: Int = InputType.TYPE_CLASS_TEXT): EditText =
             EditText(this).apply {
                 hint = label
@@ -387,50 +396,58 @@ class MainActivity : Activity() {
                 setText(value)
                 inputType = type
                 textSize = 14f
+                setTextColor(android.graphics.Color.WHITE)
+                setHintTextColor(android.graphics.Color.GRAY)
+                setPadding((12 * density).toInt(), (12 * density).toInt(), (12 * density).toInt(), (12 * density).toInt())
+                setBackgroundColor(android.graphics.Color.rgb(28, 22, 40))
             }
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((20 * density).toInt(), (8 * density).toInt(), (20 * density).toInt(), (8 * density).toInt())
+            setBackgroundColor(android.graphics.Color.rgb(11, 10, 17))
         }
         fun add(view: EditText) {
-            content.addView(view, LinearLayout.LayoutParams(-1, -2))
+            val params = LinearLayout.LayoutParams(-1, -2)
+            params.bottomMargin = (10 * density).toInt()
+            content.addView(view, params)
         }
-        val host = field("Adresse IP ou hostname", SecurePreferenceStore.getString(this, "udp_server", "").orEmpty())
-        val listenerPort = field("Port d'écoute UDP du serveur (défaut 36712)", SecurePreferenceStore.getString(this, "udp_listener_port", "36712").orEmpty(), InputType.TYPE_CLASS_NUMBER)
-        val portRange = field("Plage de ports transférés (défaut 1-65535)", SecurePreferenceStore.getString(this, "udp_port_range", "1-65535").orEmpty())
+        val serverHostPort = field(
+            "Server host:port · ex. 173.214.164.104:1-65535",
+            initialServerHostPort
+        )
         val username = field("Nom d'utilisateur", SecurePreferenceStore.getString(this, "udp_username", "").orEmpty())
-        val password = field("Mot de passe", SecurePreferenceStore.getString(this, "udp_password", "").orEmpty(),
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        add(host)
-        add(listenerPort)
-        add(portRange)
+        val password = field(
+            "Mot de passe",
+            SecurePreferenceStore.getString(this, "udp_password", "").orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        )
+        add(serverHostPort)
         add(username)
         add(password)
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle("UDP CUSTOM · COMPTE")
-            .setMessage("Adresse du serveur, port d'écoute UDP, plage transférée et identifiants. Le profil est chiffré ; le protocole client compatible doit encore être intégré.")
-            .setView(ScrollView(this).apply { addView(content) })
+            .setTitle("UDP CUSTOM · FRANKDEV CORE")
+            .setMessage("Serveur au format host:port, liste ou plage, puis identifiants. Aucun champ Payload, TLS ou SNI.")
+            .setView(ScrollView(this).apply { setBackgroundColor(android.graphics.Color.rgb(11, 10, 17)); addView(content) })
             .setNegativeButton("ANNULER", null)
             .setPositiveButton("ENREGISTRER", null)
             .create()
 
         dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawableResource(android.R.color.black)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(android.graphics.Color.rgb(190, 120, 255))
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(android.graphics.Color.LTGRAY)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 try {
                     val config = com.frankdev.xxxcorevpn.engine.XxxUdpCustomConfig(
-                        serverHost = host.text.toString(),
-                        listenerPort = listenerPort.text.toString().toIntOrNull() ?: 0,
-                        portRange = portRange.text.toString(),
+                        serverHostPort = serverHostPort.text.toString(),
                         username = username.text.toString(),
                         password = password.text.toString()
                     ).validate()
 
                     SecurePreferenceStore.putStrings(this, mapOf(
-                        "udp_server" to config.serverHost,
-                        "udp_listener_port" to config.listenerPort.toString(),
-                        "udp_port_range" to config.portRange,
+                        "udp_server" to config.serverHostPort,
                         "udp_username" to config.username,
                         "udp_password" to config.password
                     ))
@@ -439,7 +456,7 @@ class MainActivity : Activity() {
                         .putString("custom_setup_variant", "UDP Custom")
                         .apply()
                     dialog.dismiss()
-                    Toast.makeText(this, "Compte UDP Custom enregistré de façon chiffrée.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Profil UDP Custom enregistré de façon chiffrée.", Toast.LENGTH_LONG).show()
                 } catch (error: Exception) {
                     Toast.makeText(this, error.message ?: "Configuration UDP Custom invalide.", Toast.LENGTH_LONG).show()
                 }
@@ -2289,8 +2306,8 @@ class MainActivity : Activity() {
                 "udp_server" to if (hasUdpConfig) payload.optString("udp_server", "") else null,
                 "udp_username" to if (hasUdpConfig) payload.optString("udp_username", "") else null,
                 "udp_password" to if (hasUdpConfig) payload.optString("udp_password", "") else null,
-                "udp_listener_port" to if (hasUdpConfig) payload.optString("udp_listener_port", "36712") else null,
-                "udp_port_range" to if (hasUdpConfig) payload.optString("udp_port_range", "1-65535") else null
+                "udp_listener_port" to null,
+                "udp_port_range" to null
             )
         )
 
