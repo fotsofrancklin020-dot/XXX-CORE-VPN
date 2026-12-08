@@ -48,8 +48,14 @@ class FrankVpnService : VpnService() {
         const val EXTRA_VPN_CONNECTING = "vpn_connecting"
 
         private const val TRAFFIC_PREFS = "xxx_core_traffic"
-        private const val PREF_TOTAL_UPLOAD = "total_upload"
-        private const val PREF_TOTAL_DOWNLOAD = "total_download"
+        private const val LEGACY_TOTAL_UPLOAD = "total_upload"
+        private const val LEGACY_TOTAL_DOWNLOAD = "total_download"
+        private const val PROTOCOL_TRAFFIC_PREFIX = "protocol_"
+        private val KNOWN_TRAFFIC_PROTOCOLS = listOf(
+            "vmess", "vless", "trojan", "shadowsocks", "hysteria2", "tuic",
+            "openvpn", "ssh", "udp_custom", "udp_requests", "zivudp", "socks",
+            "http", "wireguard", "direct", "unknown"
+        )
 
         private const val CHANNEL_ID = "xxxcore_vpn_channel"
         private const val NOTIFICATION_ID = 1001
@@ -405,17 +411,68 @@ class FrankVpnService : VpnService() {
         })
     }
 
+    private fun trafficProtocolId(protocol: String): String {
+        return when (protocol.trim().lowercase().replace('-', '_').replace(' ', '_')) {
+            "vmess" -> "vmess"
+            "vless" -> "vless"
+            "trojan" -> "trojan"
+            "shadowsocks", "ss" -> "shadowsocks"
+            "hysteria", "hysteria2" -> "hysteria2"
+            "tuic" -> "tuic"
+            "openvpn" -> "openvpn"
+            "ssh" -> "ssh"
+            "udp_custom", "udpcustom" -> "udp_custom"
+            "udp_request", "udp_requests", "udprequest", "udprequests" -> "udp_requests"
+            "zivudp" -> "zivudp"
+            "socks" -> "socks"
+            "http" -> "http"
+            "wireguard" -> "wireguard"
+            "direct" -> "direct"
+            else -> "unknown"
+        }
+    }
+
+    private fun trafficUploadKey(protocolId: String) =
+        "${PROTOCOL_TRAFFIC_PREFIX}${protocolId}_upload"
+
+    private fun trafficDownloadKey(protocolId: String) =
+        "${PROTOCOL_TRAFFIC_PREFIX}${protocolId}_download"
+
     private fun startTrafficMonitoring() {
         val prefs = getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE)
-        trafficBaseUpload = prefs.getLong(PREF_TOTAL_UPLOAD, 0L).coerceAtLeast(0L)
-        trafficBaseDownload = prefs.getLong(PREF_TOTAL_DOWNLOAD, 0L).coerceAtLeast(0L)
+        val protocolId = trafficProtocolId(activeProtocolType)
+        val uploadKey = trafficUploadKey(protocolId)
+        val downloadKey = trafficDownloadKey(protocolId)
+
+        // Prepare persistent independent counters for every protocol, including
+        // engines not integrated yet. Switching protocols never resets another.
+        val editor = prefs.edit()
+        KNOWN_TRAFFIC_PROTOCOLS.forEach { id ->
+            val upKey = trafficUploadKey(id)
+            val downKey = trafficDownloadKey(id)
+            if (!prefs.contains(upKey)) editor.putLong(upKey, 0L)
+            if (!prefs.contains(downKey)) editor.putLong(downKey, 0L)
+        }
+
+        // Preserve the historical global totals as the VMess counter on upgrade:
+        // VMess is the only currently connected engine in this service.
+        if (protocolId == "vmess" && !prefs.contains(uploadKey) && prefs.contains(LEGACY_TOTAL_UPLOAD)) {
+            editor.putLong(uploadKey, prefs.getLong(LEGACY_TOTAL_UPLOAD, 0L).coerceAtLeast(0L))
+        }
+        if (protocolId == "vmess" && !prefs.contains(downloadKey) && prefs.contains(LEGACY_TOTAL_DOWNLOAD)) {
+            editor.putLong(downloadKey, prefs.getLong(LEGACY_TOTAL_DOWNLOAD, 0L).coerceAtLeast(0L))
+        }
+        editor.apply()
+
+        trafficBaseUpload = prefs.getLong(uploadKey, 0L).coerceAtLeast(0L)
+        trafficBaseDownload = prefs.getLong(downloadKey, 0L).coerceAtLeast(0L)
         lastUploadBytes = 0L
         lastDownloadBytes = 0L
         lastStatsAt = System.currentTimeMillis()
         trafficMonitoring = true
         bridgeFailurePosted = false
         trafficHandler.removeCallbacks(trafficPoll)
-        Log.i(TAG, "Compteurs XXX-CORE activés")
+        Log.i(TAG, "Compteurs XXX-CORE activés pour $protocolId")
         collectTrafficStats()
     }
 
@@ -472,8 +529,8 @@ class FrankVpnService : VpnService() {
             val uploadTotal = trafficBaseUpload + upload
             val downloadTotal = trafficBaseDownload + download
             getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE).edit()
-                .putLong(PREF_TOTAL_UPLOAD, uploadTotal)
-                .putLong(PREF_TOTAL_DOWNLOAD, downloadTotal)
+                .putLong(trafficUploadKey(trafficProtocolId(activeProtocolType)), uploadTotal)
+                .putLong(trafficDownloadKey(trafficProtocolId(activeProtocolType)), downloadTotal)
                 .apply()
             broadcastTrafficStats(uploadTotal, downloadTotal, uploadRate, downloadRate, true, connectionReady)
 
@@ -515,8 +572,8 @@ class FrankVpnService : VpnService() {
             val uploadTotal = trafficBaseUpload + stats.txBytes.coerceAtLeast(0L)
             val downloadTotal = trafficBaseDownload + stats.rxBytes.coerceAtLeast(0L)
             getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE).edit()
-                .putLong(PREF_TOTAL_UPLOAD, uploadTotal)
-                .putLong(PREF_TOTAL_DOWNLOAD, downloadTotal)
+                .putLong(trafficUploadKey(trafficProtocolId(activeProtocolType)), uploadTotal)
+                .putLong(trafficDownloadKey(trafficProtocolId(activeProtocolType)), downloadTotal)
                 .apply()
             broadcastTrafficStats(uploadTotal, downloadTotal, 0L, 0L, true, false)
         } else {
