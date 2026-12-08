@@ -128,21 +128,37 @@ func (e *Engine) IsRunning() bool {
 	return e.running && e.instance != nil
 }
 
-// TrafficStats returns inbound uplink/downlink byte counters when available.
-func (e *Engine) TrafficStats() (int64, int64, error) {
+// trafficStats reads inbound uplink/downlink counters.
+func (e *Engine) trafficStats() (int64, int64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !e.running || e.instance == nil {
-		return 0, 0, fmt.Errorf("Xray engine is not running")
+		return 0, 0
 	}
 	manager, ok := e.instance.GetFeature(stats.ManagerType()).(stats.Manager)
 	if !ok || manager == nil {
-		return 0, 0, fmt.Errorf("Xray statistics manager unavailable")
+		return 0, 0
 	}
 	up := manager.GetCounter("inbound>>>xxx-tun>>>traffic>>>uplink")
 	down := manager.GetCounter("inbound>>>xxx-tun>>>traffic>>>downlink")
 	var upValue, downValue int64
-	if up != nil { upValue = up.Value() }
-	if down != nil { downValue = down.Value() }
-	return upValue, downValue, nil
+	if up != nil {
+		upValue = up.Value()
+	}
+	if down != nil {
+		downValue = down.Value()
+	}
+	return upValue, downValue
+}
+
+// UplinkBytes returns the current inbound uplink byte counter.
+func (e *Engine) UplinkBytes() int64 {
+	up, _ := e.trafficStats()
+	return up
+}
+
+// DownlinkBytes returns the current inbound downlink byte counter.
+func (e *Engine) DownlinkBytes() int64 {
+	_, down := e.trafficStats()
+	return down
 }
