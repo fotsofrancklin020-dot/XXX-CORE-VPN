@@ -93,6 +93,7 @@ class FrankVpnService : VpnService() {
     private var lastUploadBytes = 0L
     private var lastDownloadBytes = 0L
     private var lastStatsAt = 0L
+    private var lastPipelineDiagnosticAt = 0L
     @Volatile
     private var trafficMonitoring = false
     @Volatile
@@ -441,6 +442,26 @@ class FrankVpnService : VpnService() {
             val upload = stats.txBytes.coerceAtLeast(0L)
             val download = stats.rxBytes.coerceAtLeast(0L)
             val now = System.currentTimeMillis()
+
+            // Diagnose the complete TUN -> Hev -> Xray -> VMess path without
+            // exposing profile credentials or logging every polling interval.
+            if (now - lastPipelineDiagnosticAt >= 3_000L) {
+                lastPipelineDiagnosticAt = now
+                val xrayUp = runCatching { xrayRuntime?.uplinkBytes() ?: 0L }
+                    .getOrElse { -1L }
+                val xrayDown = runCatching { xrayRuntime?.downlinkBytes() ?: 0L }
+                    .getOrElse { -1L }
+                val xrayAlive = runCatching { xrayRuntime?.isRunning() == true }
+                    .getOrDefault(false)
+                Log.i(
+                    TAG,
+                    "PIPELINE_DIAG hev_tx_packets=${stats.txPackets} hev_tx_bytes=$upload " +
+                        "hev_rx_packets=${stats.rxPackets} hev_rx_bytes=$download " +
+                        "xray_up_bytes=$xrayUp xray_down_bytes=$xrayDown " +
+                        "xray_running=$xrayAlive hev_running=${bridge.isRunning()} " +
+                        "vpn_confirmed=$connectionReady"
+                )
+            }
             val elapsed = (now - lastStatsAt).coerceAtLeast(1L)
             val uploadRate = ((upload - lastUploadBytes).coerceAtLeast(0L) * 1000L) / elapsed
             val downloadRate = ((download - lastDownloadBytes).coerceAtLeast(0L) * 1000L) / elapsed
