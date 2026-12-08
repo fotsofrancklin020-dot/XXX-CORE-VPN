@@ -1968,7 +1968,7 @@ class MainActivity : Activity() {
     // IMPORT VMESS / VLESS LINK
     private fun showLinkImportDialog() {
         val linkInput = EditText(this).apply {
-            hint = "Colle ton lien vmess:// ou vless://"
+            hint = "Colle ton lien vmess://, darktunnel:// ou vless://"
             inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 4
@@ -1993,7 +1993,7 @@ class MainActivity : Activity() {
                         }
 
                         when {
-                            link.startsWith("vmess://", true) -> {
+                            (link.startsWith("vmess://", true) || link.startsWith("darktunnel://", true)) -> {
                                 val config = VmessLinkParser.parse(link)
 
                                 val outbound =
@@ -2049,7 +2049,7 @@ class MainActivity : Activity() {
 
                             else -> {
                                 throw IllegalArgumentException(
-                                    "Lien non reconnu. Utilise vmess:// ou vless://."
+                                    "Lien non reconnu. Utilise vmess://, darktunnel:// ou vless://."
                                 )
                             }
                         }
