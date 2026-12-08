@@ -383,7 +383,7 @@ class MainActivity : Activity() {
             ProtocolGroup("TUNNELS À INTÉGRER", listOf("OPENVPN", "SSH", "UDP CUSTOM", "UDP REQUEST", "ZIVUDP"))
         )
         fun variantsFor(protocol: String): List<String> = when (protocol) {
-            "VMESS" -> listOf("TCP / RAW", "WebSocket (WS)", "HTTP (legacy)", "gRPC", "HTTP Upgrade")
+            "VMESS" -> listOf("TCP / RAW", "WebSocket (WS · sans TLS)", "WebSocket sécurisé (WSS · TLS)", "HTTP (legacy)", "gRPC", "HTTP Upgrade")
             "VLESS" -> listOf("TCP / RAW", "WebSocket (WS)", "gRPC", "HTTP Upgrade", "XHTTP")
             "TROJAN" -> listOf("TCP / TLS", "WebSocket (WS)", "gRPC", "HTTP Upgrade")
             "SHADOWSOCKS" -> listOf("TCP", "UDP", "TCP + UDP")
@@ -420,7 +420,7 @@ class MainActivity : Activity() {
                         require(imported.optString("type").equals("vmess", true)) { "Le profil importé n'est pas VMess." }
                         val transport = when (variant) {
                             "TCP / RAW" -> "tcp"
-                            "WebSocket (WS)" -> "ws"
+                            "WebSocket (WS · sans TLS)", "WebSocket sécurisé (WSS · TLS)" -> "ws"
                             "HTTP (legacy)" -> "http"
                             "gRPC" -> "grpc"
                             "HTTP Upgrade" -> "httpupgrade"
@@ -430,6 +430,18 @@ class MainActivity : Activity() {
                         else {
                             val old = imported.optJSONObject("transport")
                             imported.put("transport", if (old?.optString("type") == transport) old else JSONObject().put("type", transport))
+                        }
+                        when (variant) {
+                            "WebSocket (WS · sans TLS)" -> {
+                                val tls = imported.optJSONObject("tls") ?: JSONObject()
+                                tls.put("enabled", false)
+                                imported.put("tls", tls)
+                            }
+                            "WebSocket sécurisé (WSS · TLS)" -> {
+                                val tls = imported.optJSONObject("tls") ?: JSONObject()
+                                tls.put("enabled", true)
+                                imported.put("tls", tls)
+                            }
                         }
                         SecurePreferenceStore.putString(this, "imported_vmess_outbound", imported.toString())
                         prefs.edit().putString("custom_setup_protocol", protocol).putString("custom_setup_variant", variant).apply()
