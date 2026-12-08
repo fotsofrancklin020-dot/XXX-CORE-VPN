@@ -375,8 +375,8 @@ class MainActivity : Activity() {
     }
 
     /**
-     * UDP Custom profile editor. Credentials are encrypted with Android Keystore.
-     * The current app build does not contain a compatible UDP Custom tunnel client.
+     * UDP Custom account profile editor. Password stays in encrypted preferences.
+     * No HTTP payload, TLS or SNI fields: upstream UDP Custom is a UDP relay service.
      */
     private fun showUdpCustomEditor() {
         val density = resources.displayMetrics.density
@@ -397,26 +397,18 @@ class MainActivity : Activity() {
             content.addView(view, LinearLayout.LayoutParams(-1, -2))
         }
         val host = field("Adresse IP ou hostname", SecurePreferenceStore.getString(this, "udp_server", "").orEmpty())
-        val ports = field("Ports / plage (ex. 1-65535)", SecurePreferenceStore.getString(this, "udp_ports", "1-65535").orEmpty())
+        val ports = field("Port(s) UDP (ex. 36712 ou 10000-20000)", SecurePreferenceStore.getString(this, "udp_ports", "").orEmpty())
         val username = field("Nom d'utilisateur", SecurePreferenceStore.getString(this, "udp_username", "").orEmpty())
         val password = field("Mot de passe", SecurePreferenceStore.getString(this, "udp_password", "").orEmpty(),
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        val sni = field("SNI facultatif", SecurePreferenceStore.getString(this, "udp_sni", "").orEmpty())
         add(host)
         add(ports)
         add(username)
         add(password)
-        add(sni)
-
-        val allowInsecure = CheckBox(this).apply {
-            text = "Autoriser les certificats TLS non vérifiés"
-            isChecked = SecurePreferenceStore.getString(this@MainActivity, "udp_allow_insecure", "false") == "true"
-        }
-        content.addView(allowInsecure)
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle("UDP CUSTOM · CONFIGURATION")
-            .setMessage("Adresse IP ou hostname · plage de ports · identifiants · SNI facultatif. Aucun payload HTTP n'est demandé.")
+            .setTitle("UDP CUSTOM · COMPTE")
+            .setMessage("Adresse du serveur, port UDP et identifiants. Le serveur ePro Dev fonctionne en relais UDP ; aucun payload HTTP, SNI ou TLS personnalisé n'est demandé.")
             .setView(ScrollView(this).apply { addView(content) })
             .setNegativeButton("ANNULER", null)
             .setPositiveButton("ENREGISTRER", null)
@@ -429,25 +421,21 @@ class MainActivity : Activity() {
                         serverHost = host.text.toString(),
                         serverPorts = ports.text.toString(),
                         username = username.text.toString(),
-                        password = password.text.toString(),
-                        sni = sni.text.toString().takeIf { it.isNotBlank() },
-                        allowInsecure = allowInsecure.isChecked
+                        password = password.text.toString()
                     ).validate()
 
                     SecurePreferenceStore.putStrings(this, mapOf(
                         "udp_server" to config.serverHost,
                         "udp_ports" to config.serverPorts,
                         "udp_username" to config.username,
-                        "udp_password" to config.password,
-                        "udp_sni" to (config.sni ?: ""),
-                        "udp_allow_insecure" to config.allowInsecure.toString()
+                        "udp_password" to config.password
                     ))
                     getPreferences(MODE_PRIVATE).edit()
                         .putString("custom_setup_protocol", "UDP CUSTOM")
                         .putString("custom_setup_variant", "UDP Custom")
                         .apply()
                     dialog.dismiss()
-                    Toast.makeText(this, "Profil UDP Custom enregistré de façon chiffrée.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Compte UDP Custom enregistré de façon chiffrée.", Toast.LENGTH_LONG).show()
                 } catch (error: Exception) {
                     Toast.makeText(this, error.message ?: "Configuration UDP Custom invalide.", Toast.LENGTH_LONG).show()
                 }
@@ -1048,7 +1036,7 @@ class MainActivity : Activity() {
             SecurePreferenceStore.migrate(
                 this,
                 prefs,
-                setOf("subscription_url", "imported_vmess_outbound", "imported_vmess_name", "udp_server", "udp_ports", "udp_username", "udp_password", "udp_sni", "udp_allow_insecure")
+                setOf("subscription_url", "imported_vmess_outbound", "imported_vmess_name", "udp_server", "udp_ports", "udp_username", "udp_password")
             )
         } catch (error: Exception) {
             // Fail closed: never start the VPN UI while sensitive legacy data
@@ -1974,8 +1962,6 @@ class MainActivity : Activity() {
                     "udp_ports",
                     "udp_username",
                     "udp_password",
-                    "udp_sni",
-                    "udp_allow_insecure"
                 ).forEach { SecurePreferenceStore.remove(this, it) }
                 getSharedPreferences("xxx_core_access", MODE_PRIVATE)
                     .edit()
@@ -2297,9 +2283,7 @@ class MainActivity : Activity() {
                 "udp_server" to if (hasUdpConfig) payload.optString("udp_server", "") else null,
                 "udp_username" to if (hasUdpConfig) payload.optString("udp_username", "") else null,
                 "udp_password" to if (hasUdpConfig) payload.optString("udp_password", "") else null,
-                "udp_sni" to if (hasUdpConfig) payload.optString("udp_sni", "") else null,
-                "udp_ports" to if (hasUdpConfig) payload.optString("udp_ports", "") else null,
-                "udp_allow_insecure" to if (hasUdpConfig) payload.optString("udp_allow_insecure", "false") else null
+                "udp_ports" to if (hasUdpConfig) payload.optString("udp_ports", "") else null
             )
         )
 
