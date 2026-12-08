@@ -375,8 +375,8 @@ class MainActivity : Activity() {
     }
 
     /**
-     * UDP Custom profile editor. Credentials are encrypted by Android Keystore.
-     * The profile is saved for later runtime integration; it cannot start a tunnel yet.
+     * UDP Custom profile editor. Credentials are encrypted with Android Keystore.
+     * The current app build does not contain a compatible UDP Custom tunnel client.
      */
     private fun showUdpCustomEditor() {
         val density = resources.displayMetrics.density
@@ -410,13 +410,13 @@ class MainActivity : Activity() {
 
         val allowInsecure = CheckBox(this).apply {
             text = "Autoriser les certificats TLS non vérifiés"
-            isChecked = SecurePreferenceStore.getString(this, "udp_allow_insecure", "false") == "true"
+            isChecked = SecurePreferenceStore.getString(this@MainActivity, "udp_allow_insecure", "false") == "true"
         }
         content.addView(allowInsecure)
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("UDP CUSTOM · CONFIGURATION")
-            .setMessage("IP ou hostname · ports · identifiants · SNI facultatif. Aucun payload HTTP n'est requis.")
+            .setMessage("Adresse IP ou hostname · plage de ports · identifiants · SNI facultatif. Aucun payload HTTP n'est demandé.")
             .setView(ScrollView(this).apply { addView(content) })
             .setNegativeButton("ANNULER", null)
             .setPositiveButton("ENREGISTRER", null)
