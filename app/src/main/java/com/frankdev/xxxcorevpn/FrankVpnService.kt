@@ -95,6 +95,9 @@ class FrankVpnService : VpnService() {
     private var lastStatsAt = 0L
     @Volatile
     private var trafficMonitoring = false
+    @Volatile
+    private var bridgeFailurePosted = false
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val trafficPoll = object : Runnable {
         override fun run() { collectTrafficStats() }
@@ -246,6 +249,14 @@ class FrankVpnService : VpnService() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         showErrorNotification(error.message ?: error.javaClass.simpleName)
         stopSelf(startId)
+    }
+
+    private fun failActiveTunnel(message: String) {
+        Log.e(TAG, message)
+        stopTunnel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        showErrorNotification(message)
+        stopSelf()
     }
     private fun startTunnel(outboundJson: String, isFreeAccess: Boolean, profileName: String, accessModeOverride: String? = null) {
         if (starting || xrayRuntime != null) return
@@ -401,6 +412,7 @@ class FrankVpnService : VpnService() {
         lastDownloadBytes = 0L
         lastStatsAt = System.currentTimeMillis()
         trafficMonitoring = true
+        bridgeFailurePosted = false
         trafficHandler.removeCallbacks(trafficPoll)
         Log.i(TAG, "Compteurs XXX-CORE activés")
         collectTrafficStats()
@@ -411,6 +423,16 @@ class FrankVpnService : VpnService() {
         val bridge = tunBridge
         if (bridge == null || !bridge.isRunning()) {
             broadcastTrafficStats(trafficBaseUpload, trafficBaseDownload, 0L, 0L, false, false)
+            if (bridge != null && !bridgeFailurePosted) {
+                bridgeFailurePosted = true
+                Log.e(TAG, "Le pont Hev s'est arrêté pendant la session VPN")
+                mainHandler.post {
+                    if (tunBridge === bridge && !bridge.isRunning()) {
+                        failActiveTunnel("Le pont réseau Hev s'est arrêté. Consulte les diagnostics.")
+                    }
+                }
+            }
+            if (trafficMonitoring) trafficHandler.postDelayed(trafficPoll, 1000L)
             return
         }
 
@@ -598,6 +620,12 @@ class FrankVpnService : VpnService() {
             Log.e(TAG, "Erreur fermeture TUN", error)
         }
         connection = null
+    }
+
+    override fun onRevoke() {
+        Log.w(TAG, "Autorisation VPN révoquée par Android")
+        failActiveTunnel("Autorisation VPN révoquée par Android.")
+        super.onRevoke()
     }
 
     override fun onDestroy() {
