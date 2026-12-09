@@ -244,7 +244,8 @@ class FrankVpnService : VpnService() {
             check(VpnService.prepare(this) == null) { "Autorisation VPN non accordée" }
             val config = JSONObject(outboundJson)
             require(config.optString("type").equals("xxx-core-udp", ignoreCase = true)) {
-                "XXX-CORE prend uniquement en charge UDP Custom natif."
+                "Protocole incompatible : le moteur actuel attend xxx-core-udp. " +
+                    "Les profils HTTP Custom « UDP Custom » ne sont pas encore pris en charge."
             }
             showForegroundNotification("Connexion XXX-CORE UDP...")
             val native = NativeUdpEngine(this)
