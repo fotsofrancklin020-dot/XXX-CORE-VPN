@@ -62,20 +62,11 @@ func NewHysteriaClient(cfg Config, auth string, protector SocketProtector) (clie
 		return nil, nil, fmt.Errorf("verified Hysteria authentication value is required")
 	}
 
-	ranges, err := ParsePortRanges(cfg.Ports)
+	serverAddrText, err := cfg.SinglePortAddress()
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(ranges) != 1 || ranges[0].First != ranges[0].Last {
-		return nil, nil, fmt.Errorf("UDP Custom port hopping is not enabled in this transport adapter")
-	}
-
-	host := cfg.Server
-	if len(host) > 1 && host[0] == '[' && host[len(host)-1] == ']' {
-		host = host[1 : len(host)-1]
-	}
-	port := strconv.Itoa(int(ranges[0].First))
-	serverAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(host, port))
+	serverAddr, err := net.ResolveUDPAddr("udp", serverAddrText)
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve UDP Custom server: %w", err)
 	}
