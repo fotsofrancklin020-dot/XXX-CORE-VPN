@@ -73,6 +73,8 @@ class FrankVpnService : VpnService() {
     private var throneTempDir: File? = null
     private var connection: ParcelFileDescriptor? = null
     private var instance: Instance? = null
+    private var nativeUdpEngine: NativeUdpEngine? = null
+    private var nativeTrafficEngine: NativeUdpEngine? = null
     private var starting = false
     @Volatile private var authCheckInProgress = false
     @Volatile private var authGeneration = 0L
@@ -137,7 +139,7 @@ class FrankVpnService : VpnService() {
 
                 Log.i(TAG, "Demande de connexion reçue")
 
-                if (instance != null || starting || authCheckInProgress) {
+                if (instance != null || nativeUdpEngine != null || starting || authCheckInProgress) {
                     Log.w(TAG, "Connexion déjà active, vérification ou démarrage en cours")
                     return START_NOT_STICKY
                 }
@@ -194,7 +196,7 @@ class FrankVpnService : VpnService() {
                             Handler(Looper.getMainLooper()).post {
                                 if (requestedGeneration != authGeneration) return@post
                                 authCheckInProgress = false
-                                if (instance != null || starting) return@post
+                                if (instance != null || nativeUdpEngine != null || starting) return@post
                                 try {
                                     Log.i(TAG, "Session administrateur validée")
                                     startTunnel(outboundJson, false, profileName, "ADMIN")
@@ -255,7 +257,7 @@ class FrankVpnService : VpnService() {
     }
     private fun startTunnel(outboundJson: String, isFreeAccess: Boolean, profileName: String, accessModeOverride: String? = null) {
 
-        if (starting || instance != null) return
+        if (starting || instance != null || nativeUdpEngine != null) return
 
         starting = true
 
@@ -268,6 +270,49 @@ class FrankVpnService : VpnService() {
             }
 
             Log.i(TAG, "Étape 1 terminée")
+
+            val nativeConfig = JSONObject(outboundJson)
+            if (nativeConfig.optString("type").equals("xxx-core-udp", ignoreCase = true)) {
+                Log.i(TAG, "Démarrage du moteur XXX-CORE UDP natif")
+                showForegroundNotification("Connexion XXX-CORE UDP...")
+                val native = NativeUdpEngine(this)
+                nativeUdpEngine = native
+                try {
+                    native.start(nativeConfig)
+                    if (!native.isRunning()) throw IllegalStateException(native.lastError().ifBlank { "Le tunnel natif ne fonctionne pas." })
+                    scheduleSignedConfigExpiry()
+                    if (isFreeAccess) {
+                        activeFreeVpnSession = true
+                        FreeVpnTelemetry.start(this, nativeConfig.toString(), profileName)
+                    } else if (accessModeOverride == "ADMIN") {
+                        activeFreeVpnSession = false
+                        ClientPresenceHeartbeat.stop()
+                    } else {
+                        activeFreeVpnSession = false
+                        ClientPresenceHeartbeat.start(this) {
+                            Handler(Looper.getMainLooper()).post {
+                                Log.e(TAG, "Session client révoquée : arrêt du tunnel natif")
+                                stopTunnel()
+                                stopForeground(STOP_FOREGROUND_REMOVE)
+                                showErrorNotification("Session expirée ou révoquée. Reconnecte-toi.")
+                                stopSelf()
+                            }
+                        }
+                    }
+                    showForegroundNotification("XXX-CORE UDP démarré")
+                    startNativeTrafficMonitoring(native)
+                    val details = NotificationCenter.createSessionDetails(nativeConfig.toString(), profileName, isFreeAccess, accessModeOverride)
+                    activeNotificationDetails = details
+                    NotificationCenter.record(this, true, details)
+                    broadcastVpnState("xxx-core-udp", true)
+                    Log.i(TAG, "Handshake terminé ; tunnel TUN/QUIC actif")
+                    return
+                } catch (error: Throwable) {
+                    nativeUdpEngine = null
+                    try { native.stop() } catch (_: Throwable) {}
+                    throw error
+                }
+            }
 
             Log.i(TAG, "Étape 2 : préparation des répertoires")
 
@@ -404,6 +449,17 @@ class FrankVpnService : VpnService() {
         })
     }
 
+    private fun startNativeTrafficMonitoring(engine: NativeUdpEngine) {
+        val prefs = getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE)
+        trafficBaseUpload = prefs.getLong(PREF_TOTAL_UPLOAD, 0L).coerceAtLeast(0L)
+        trafficBaseDownload = prefs.getLong(PREF_TOTAL_DOWNLOAD, 0L).coerceAtLeast(0L)
+        nativeTrafficEngine = engine
+        trafficInstance = null
+        trafficMonitoring = true
+        trafficHandler.removeCallbacks(trafficPoll)
+        Log.i(TAG, "Compteurs XXX-CORE UDP natifs activés")
+        collectTrafficStats()
+    }
     private fun startTrafficMonitoring(engine: Instance) {
         val prefs = getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE)
         trafficBaseUpload = prefs.getLong(PREF_TOTAL_UPLOAD, 0L).coerceAtLeast(0L)
@@ -417,6 +473,22 @@ class FrankVpnService : VpnService() {
 
     private fun collectTrafficStats() {
         if (!trafficMonitoring) return
+        val native = nativeTrafficEngine
+        if (native != null) {
+            val upload = native.uploadBytes().coerceAtLeast(0L)
+            val download = native.downloadBytes().coerceAtLeast(0L)
+            val uploadTotal = trafficBaseUpload + upload
+            val downloadTotal = trafficBaseDownload + download
+            getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE).edit().putLong(PREF_TOTAL_UPLOAD, uploadTotal).putLong(PREF_TOTAL_DOWNLOAD, downloadTotal).apply()
+            broadcastTrafficStats(uploadTotal, downloadTotal, upload, download, true, true)
+            if (!native.isRunning()) {
+                Log.e(TAG, "Moteur XXX-CORE UDP arrêté : " + native.lastError())
+                stopTunnel()
+                return
+            }
+            if (trafficMonitoring) trafficHandler.postDelayed(trafficPoll, 1000L)
+            return
+        }
         val engine = trafficInstance ?: return
 
         try {
@@ -466,6 +538,14 @@ class FrankVpnService : VpnService() {
         if (!trafficMonitoring) return
         trafficHandler.removeCallbacks(trafficPoll)
 
+        val native = nativeTrafficEngine
+        if (native != null) {
+            val up = trafficBaseUpload + native.uploadBytes().coerceAtLeast(0L)
+            val down = trafficBaseDownload + native.downloadBytes().coerceAtLeast(0L)
+            getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE).edit().putLong(PREF_TOTAL_UPLOAD, up).putLong(PREF_TOTAL_DOWNLOAD, down).apply()
+            broadcastTrafficStats(up, down, 0L, 0L, true, false)
+            nativeTrafficEngine = null
+        }
         val engine = trafficInstance
         if (engine != null) {
             try {
@@ -670,6 +750,14 @@ class FrankVpnService : VpnService() {
         activeLogSession = 0L
         broadcastVpnState("", false)
         stopTrafficMonitoring()
+
+        try {
+            nativeUdpEngine?.stop()
+        } catch (e: Throwable) {
+            Log.e(TAG, "Erreur fermeture XXX-CORE UDP natif", e)
+        }
+        nativeUdpEngine = null
+        nativeTrafficEngine = null
 
         try {
             Mobile.setLogSink(null)
