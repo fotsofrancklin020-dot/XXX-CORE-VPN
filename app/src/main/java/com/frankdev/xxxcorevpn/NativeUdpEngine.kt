@@ -76,10 +76,6 @@ class NativeUdpEngine(private val service: VpnService) {
             engine = candidate
         } catch (error: Throwable) {
             try {
-                ParcelFileDescriptor.adoptFd(tunFd).close()
-            } catch (_: Throwable) {
-            }
-            try {
                 candidate.stop()
             } catch (_: Throwable) {
             }
@@ -97,8 +93,8 @@ class NativeUdpEngine(private val service: VpnService) {
         active.stop()
     }
 
-    fun isRunning(): Boolean = engine?.isRunning ?: false
-    fun uploadBytes(): Long = engine?.uploadBytes ?: 0L
-    fun downloadBytes(): Long = engine?.downloadBytes ?: 0L
-    fun lastError(): String = engine?.lastError.orEmpty()
+    fun isRunning(): Boolean = engine?.isRunning() ?: false
+    fun uploadBytes(): Long = engine?.uploadBytes() ?: 0L
+    fun downloadBytes(): Long = engine?.downloadBytes() ?: 0L
+    fun lastError(): String = engine?.lastError().orEmpty()
 }
