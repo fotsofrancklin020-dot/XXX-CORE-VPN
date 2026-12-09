@@ -64,7 +64,7 @@ func (c *Client) RunTunnel(ctx context.Context, device tun.Device) error {
 				errs <- fmt.Errorf("receive QUIC datagram: %w", err)
 				return
 			}
-			if err := device.WritePacket(runCtx, packet.Data); err != nil {
+			if err := device.WritePacket(runCtx, packet.Payload); err != nil {
 				errs <- fmt.Errorf("write TUN: %w", err)
 				return
 			}
