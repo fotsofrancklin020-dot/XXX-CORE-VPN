@@ -65,7 +65,8 @@ jobs:
         run: |
           test -s XXXCoreUDP.aar
           unzip -t XXXCoreUDP.aar
-          jar tf <(unzip -p XXXCoreUDP.aar classes.jar) | grep -E '^mobile/.*Engine'
+          unzip -p XXXCoreUDP.aar classes.jar > /tmp/xxxcore-classes.jar
+          jar tf /tmp/xxxcore-classes.jar | grep -E '^mobile/.*Engine'
       - name: Upload native bridge
         uses: actions/upload-artifact@v4
         with:
