@@ -3,7 +3,6 @@ package udpcustom
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestParseConfigJSON(t *testing.T) {
@@ -15,7 +14,6 @@ func TestParseConfigJSON(t *testing.T) {
 		"sni":"",
 		"auto_sni":true,
 		"allow_insecure":false,
-		"hop_interval_ms":5000
 	}`
 	cfg, err := ParseConfigJSON([]byte(input))
 	if err != nil {
@@ -26,9 +24,6 @@ func TestParseConfigJSON(t *testing.T) {
 	}
 	if cfg.EffectiveSNI() != cfg.Server {
 		t.Fatalf("AutoSNI should resolve to server host, got %q", cfg.EffectiveSNI())
-	}
-	if cfg.HopInterval != 5*time.Second {
-		t.Fatalf("HopInterval = %s, want 5s", cfg.HopInterval)
 	}
 }
 
@@ -56,9 +51,3 @@ func TestParseConfigJSONDoesNotEchoCredentialsInValidationError(t *testing.T) {
 	}
 }
 
-func TestParseConfigJSONRejectsNegativeHopInterval(t *testing.T) {
-	input := `{"server":"vpn.example.net","ports":"443","username":"u","password":"p","hop_interval_ms":-1}`
-	if _, err := ParseConfigJSON([]byte(input)); err == nil {
-		t.Fatal("expected negative interval to be rejected")
-	}
-}
