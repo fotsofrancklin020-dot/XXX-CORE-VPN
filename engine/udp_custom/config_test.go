@@ -89,3 +89,23 @@ func TestParsePortRangesRejectsMalformedInput(t *testing.T) {
 		}
 	}
 }
+
+func TestSinglePortAddress(t *testing.T) {
+	cfg := Config{Server: "[2001:db8::1]", Ports: "443", Username: "u", Password: "p"}
+	got, err := cfg.SinglePortAddress()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "[2001:db8::1]:443" {
+		t.Fatalf("SinglePortAddress() = %q", got)
+	}
+}
+
+func TestSinglePortAddressRejectsPortListsAndRanges(t *testing.T) {
+	for _, ports := range []string{"443,8443", "1000-2000", "1-65535"} {
+		cfg := Config{Server: "173.214.164.104", Ports: ports, Username: "u", Password: "p"}
+		if _, err := cfg.SinglePortAddress(); err == nil {
+			t.Errorf("SinglePortAddress() accepted unsupported ports %q", ports)
+		}
+	}
+}
