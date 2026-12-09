@@ -21,12 +21,17 @@ func TestValidateAcceptsPortListsAndRanges(t *testing.T) {
 func TestValidateRejectsInvalidProfiles(t *testing.T) {
 	tests := []Config{
 		{Ports: "443", Username: "user", Password: "pass"},
+		{Server: "vpn.example.net/path", Ports: "443", Username: "user", Password: "pass"},
+		{Server: "999.999.999.999", Ports: "443", Username: "user", Password: "pass"},
+		{Server: "-bad.example", Ports: "443", Username: "user", Password: "pass"},
+		{Server: "[vpn.example.net]", Ports: "443", Username: "user", Password: "pass"},
 		{Server: "vpn.example.net", Ports: "0", Username: "user", Password: "pass"},
 		{Server: "vpn.example.net", Ports: "9000-8000", Username: "user", Password: "pass"},
 		{Server: "vpn.example.net", Ports: "443,,8443", Username: "user", Password: "pass"},
 		{Server: "vpn.example.net", Ports: "443", Username: "", Password: "pass"},
 		{Server: "vpn.example.net", Ports: "443", Username: "user", Password: ""},
 		{Server: "vpn.example.net", Ports: "443", Username: "user", Password: "pass", SNI: "bad sni"},
+		{Server: "vpn.example.net", Ports: "443", Username: "user", Password: "pass", SNI: "bad/name"},
 		{Server: "vpn.example.net", Ports: "443", Username: "user", Password: "pass", HopInterval: 2 * time.Second},
 	}
 	for _, cfg := range tests {
