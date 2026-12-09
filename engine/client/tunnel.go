@@ -3,12 +3,28 @@ package client
 import (
 	"context"
 	"errors"
-	"sync/atomic"
+	"fmt"
 
-	"github.com/fotsofrancklin020-dot/xxx-core-udp/protocol/v1"
 	"github.com/fotsofrancklin020-dot/xxx-core-udp/tun"
 )
 
+type TrafficStats struct {
+	UploadBytes   uint64
+	DownloadBytes uint64
+}
+
+func (c *Client) Stats() TrafficStats {
+	if c == nil {
+		return TrafficStats{}
+	}
+	return TrafficStats{
+		UploadBytes: c.uploadBytes.Load(),
+		DownloadBytes: c.downloadBytes.Load(),
+	}
+}
+
+// RunTunnel pumps IPv4/IPv6 packets between the Android/Linux TUN device
+// and the authenticated QUIC session. It does not configure server routing.
 func (c *Client) RunTunnel(ctx context.Context, device tun.Device) error {
 	if c == nil || c.conn == nil {
 		return errors.New("client not connected")
@@ -16,22 +32,26 @@ func (c *Client) RunTunnel(ctx context.Context, device tun.Device) error {
 	if device == nil {
 		return errors.New("TUN device required")
 	}
+	if ctx == nil {
+		return errors.New("context required")
+	}
 
-	tunnelCtx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-
-	results := make(chan error, 2)
-	var sequence atomic.Uint32
+	errs := make(chan error, 2)
 
 	go func() {
 		for {
-			packet, err := device.ReadPacket(tunnelCtx)
+			packet, err := device.ReadPacket(runCtx)
 			if err != nil {
-				results <- err
+				errs <- fmt.Errorf("read TUN: %w", err)
 				return
 			}
-			if err := c.SendIPPacket(sequence.Add(1), packet); err != nil {
-				results <- err
+			if len(packet) == 0 {
+				continue
+			}
+			if err := c.SendIPPacket(c.sequence.Add(1), packet); err != nil {
+				errs <- fmt.Errorf("send QUIC datagram: %w", err)
 				return
 			}
 		}
@@ -39,32 +59,26 @@ func (c *Client) RunTunnel(ctx context.Context, device tun.Device) error {
 
 	go func() {
 		for {
-			packet, err := c.ReceiveIPPacket(tunnelCtx)
+			packet, err := c.ReceiveIPPacket(runCtx)
 			if err != nil {
-				results <- err
+				errs <- fmt.Errorf("receive QUIC datagram: %w", err)
 				return
 			}
-			if err := device.WritePacket(tunnelCtx, packet.Payload); err != nil {
-				results <- err
+			if err := device.WritePacket(runCtx, packet.Data); err != nil {
+				errs <- fmt.Errorf("write TUN: %w", err)
 				return
 			}
 		}
 	}()
 
-	firstErr := <-results
-	cancel()
-	secondErr := <-results
-
-	if ctx.Err() != nil {
+	select {
+	case err := <-errs:
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	case <-ctx.Done():
 		return ctx.Err()
 	}
-	if firstErr != nil && !errors.Is(firstErr, context.Canceled) {
-		return firstErr
-	}
-	if secondErr != nil && !errors.Is(secondErr, context.Canceled) {
-		return secondErr
-	}
-	return nil
 }
-
-var _ = v1.ProtocolName
