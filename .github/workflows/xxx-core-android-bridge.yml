@@ -33,14 +33,16 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android NDK
-        run: sdkmanager "ndk;27.2.12479018"
+        run: |
+          sdkmanager --install "ndk;27.2.12479018"
 
       - name: Configure Android NDK
         run: echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Register gomobile tool dependency
+        working-directory: engine
+        run: go get -tool golang.org/x/mobile/cmd/gobind
 
       - name: Install gomobile
         run: |
