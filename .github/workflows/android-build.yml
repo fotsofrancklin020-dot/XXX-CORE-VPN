@@ -37,30 +37,10 @@ jobs:
             echo "Signing secrets absent: building an unsigned debug APK."
           fi
 
-      - name: Build ThroneCore
-        uses: ./.github/actions/throne-core
-
-      - name: Inspect ThroneCore Java API
-        shell: bash
-        run: |
-          set -euo pipefail
-          unzip -p app/libs/ThroneCore.aar classes.jar > /tmp/throne-classes.jar
-          classes="$(jar tf /tmp/throne-classes.jar | grep '^io/throneproj/.*\.class$' | grep -v '\$' || true)"
-          if [ -z "$classes" ]; then
-            echo "Aucune classe io.throneproj trouvée"
-            exit 1
-          fi
-          while IFS= read -r entry; do
-            class="${entry%.class}"
-            class="${class//\//.}"
-            echo "===== $class ====="
-            javap -classpath /tmp/throne-classes.jar -public "$class" || true
-          done <<< "$classes"
-
       - name: Set up Go for native XXX-CORE UDP bridge
         uses: actions/setup-go@v5
         with:
-          go-version: '1.27.3'
+          go-version: '1.26.4'
 
       - name: Set up Android SDK for native XXX-CORE UDP bridge
         uses: android-actions/setup-android@v3
@@ -76,44 +56,12 @@ jobs:
         working-directory: engine
         run: |
           set -euo pipefail
-          go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.13
-          go install github.com/sagernet/gomobile/cmd/gobind@v0.1.13
-          go get github.com/sagernet/gomobile/bind@v0.1.13
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261202152028-1141fba19917
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20261202152028-1141fba19917
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           gomobile init
           gomobile bind -v -target=android/arm64 -androidapi=24 -o ../app/libs/XXXCoreUDP.aar ./mobile
           test -s ../app/libs/XXXCoreUDP.aar
-
-      - name: Deduplicate compatible gomobile runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p /tmp/throne-aar /tmp/udp-aar
-          unzip -q app/libs/ThroneCore.aar -d /tmp/throne-aar
-          unzip -q app/libs/XXXCoreUDP.aar -d /tmp/udp-aar
-          mkdir -p /tmp/throne-classes /tmp/udp-classes
-          (cd /tmp/throne-classes && jar xf /tmp/throne-aar/classes.jar)
-          (cd /tmp/udp-classes && jar xf /tmp/udp-aar/classes.jar)
-          mapfile -t runtime_classes < <(cd /tmp/udp-classes && find go -type f -name '*.class' 2>/dev/null | sort)
-          if [ "${#runtime_classes[@]}" -eq 0 ]; then
-            echo "Aucune classe runtime Go trouvée dans XXXCoreUDP.aar"
-            exit 1
-          fi
-          for class_file in "${runtime_classes[@]}"; do
-            if [ ! -f "/tmp/throne-classes/$class_file" ]; then
-              echo "Runtime Go incompatible: classe absente de ThroneCore: $class_file"
-              exit 1
-            fi
-            if ! cmp -s "/tmp/throne-classes/$class_file" "/tmp/udp-classes/$class_file"; then
-              echo "Runtime Go différent, refus de supprimer la classe: $class_file"
-              exit 1
-            fi
-          done
-          rm -rf /tmp/udp-classes/go
-          (cd /tmp/udp-classes && jar cf /tmp/udp-classes.jar .)
-          cp /tmp/udp-classes.jar /tmp/udp-aar/classes.jar
-          (cd /tmp/udp-aar && zip -qr "$GITHUB_WORKSPACE/app/libs/XXXCoreUDP.aar" .)
-          echo "Runtime Go identique vérifié; classes dupliquées retirées de XXXCoreUDP.aar."
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
