@@ -179,6 +179,24 @@ class MainActivity : Activity() {
         if (!::serverCardView.isInitialized) return
 
         val prefs = getPreferences(MODE_PRIVATE)
+        val selectedProtocol = prefs.getString("custom_setup_protocol", "").orEmpty()
+        if (selectedProtocol.equals("UDP CUSTOM", ignoreCase = true)) {
+            val host = SecurePreferenceStore.getString(this, "udp_server", "").orEmpty()
+            val ports = SecurePreferenceStore.getString(this, "udp_ports", "").orEmpty()
+            val state = when {
+                !vpnEngineActive && !vpnStartRequested -> "PROFIL ENREGISTRÉ · MOTEUR NON DISPONIBLE"
+                vpnTrafficDetected -> "TRAFIC VPN DÉTECTÉ"
+                else -> "CONNEXION EN COURS"
+            }
+            serverCardView.text = if (host.isBlank()) {
+                "SERVEUR\\nUDP CUSTOM · aucun serveur configuré"
+            } else {
+                "SERVEUR\\nUDP CUSTOM · $host\\nPORT(S) : $ports\\nÉTAT : $state"
+            }
+            serverCardView.alpha = 1f
+            return
+        }
+
         val outboundText = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
         val configName = SecurePreferenceStore.getString(this, "imported_vmess_name", "").orEmpty()
 
@@ -2462,6 +2480,17 @@ class MainActivity : Activity() {
             Toast.makeText(
                 this,
                 "Cette configuration signée a expiré. Importe un fichier valide.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val selectedProtocol = prefs.getString("custom_setup_protocol", "").orEmpty()
+        if (selectedProtocol.equals("UDP CUSTOM", ignoreCase = true)) {
+            status.text = "UDP CUSTOM · moteur compatible requis"
+            Toast.makeText(
+                this,
+                "Profil UDP Custom enregistré, mais le moteur XXX-CORE actuel n'est pas compatible avec l'authentification HTTP Custom. Connexion bloquée pour éviter un faux démarrage.",
                 Toast.LENGTH_LONG
             ).show()
             return
