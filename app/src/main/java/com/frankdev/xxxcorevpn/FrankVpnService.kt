@@ -80,6 +80,9 @@ class FrankVpnService : VpnService() {
     private val trafficHandler = Handler(trafficThread.looper)
     private var trafficBaseUpload = 0L
     private var trafficBaseDownload = 0L
+    // Native counters are cumulative totals; keep the previous sample to derive real per-second rates.
+    private var lastNativeUpload = 0L
+    private var lastNativeDownload = 0L
     @Volatile
     private var trafficMonitoring = false
 
@@ -314,6 +317,8 @@ class FrankVpnService : VpnService() {
         trafficBaseUpload = prefs.getLong(PREF_TOTAL_UPLOAD, 0L).coerceAtLeast(0L)
         trafficBaseDownload = prefs.getLong(PREF_TOTAL_DOWNLOAD, 0L).coerceAtLeast(0L)
         nativeTrafficEngine = engine
+        lastNativeUpload = 0L
+        lastNativeDownload = 0L
         trafficMonitoring = true
         trafficHandler.removeCallbacks(trafficPoll)
         Log.i(TAG, "Compteurs XXX-CORE UDP natifs activés")
@@ -326,10 +331,16 @@ class FrankVpnService : VpnService() {
         val download = native.downloadBytes().coerceAtLeast(0L)
         val uploadTotal = trafficBaseUpload + upload
         val downloadTotal = trafficBaseDownload + download
+        // Convert cumulative native byte counters into deltas for this polling interval.
+        // Counter rollback (e.g. engine restart) is treated as a fresh baseline, never a negative rate.
+        val uploadRate = if (upload >= lastNativeUpload) upload - lastNativeUpload else upload
+        val downloadRate = if (download >= lastNativeDownload) download - lastNativeDownload else download
+        lastNativeUpload = upload
+        lastNativeDownload = download
         getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE).edit()
             .putLong(PREF_TOTAL_UPLOAD, uploadTotal)
             .putLong(PREF_TOTAL_DOWNLOAD, downloadTotal).apply()
-        broadcastTrafficStats(uploadTotal, downloadTotal, upload, download, true, true)
+        broadcastTrafficStats(uploadTotal, downloadTotal, uploadRate, downloadRate, true, true)
         if (!native.isRunning()) {
             Log.e(TAG, "Moteur XXX-CORE UDP arrêté : " + native.lastError())
             stopTunnel()
