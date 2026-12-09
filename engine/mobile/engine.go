@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"strconv"
+	"syscall"
 	"strings"
 	"sync"
 	"time"
@@ -88,10 +88,35 @@ func (e *Engine) Start(tunFD, mtu int, host string, port int, serverName, token 
 		if deviceOwned { _ = device.Close() }
 	}()
 
-	remote, err := net.ResolveUDPAddr("udp", net.JoinHostPort(host, strconv.Itoa(port)))
-	if err != nil {
-		return fmt.Errorf("resolve UDP server: %w", err)
+	// Resolve hostnames through sockets protected by VpnService as well.
+	// Otherwise DNS may be routed back into the VPN whose server is unresolved.
+	resolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(resolveCtx context.Context, network, address string) (net.Conn, error) {
+			dialer := &net.Dialer{
+				Control: func(network, address string, raw syscall.RawConn) error {
+					var protectErr error
+					if err := raw.Control(func(fd uintptr) {
+						if !protector.Protect(int(fd)) {
+							protectErr = errors.New("VpnService.protect(fd) rejected DNS socket")
+						}
+					}); err != nil { return err }
+					return protectErr
+				},
+			}
+			return dialer.DialContext(resolveCtx, network, address)
+		},
 	}
+	var remoteIP net.IP
+	if parsed := net.ParseIP(host); parsed != nil {
+		remoteIP = parsed
+	} else {
+		answers, lookupErr := resolver.LookupIPAddr(ctx, host)
+		if lookupErr != nil { return fmt.Errorf("resolve UDP server through protected DNS: %w", lookupErr) }
+		if len(answers) == 0 { return errors.New("server hostname resolved to no IP addresses") }
+		remoteIP = answers[0].IP
+	}
+	remote := &net.UDPAddr{IP: remoteIP, Port: port}
 	tlsConfig, err := transport.ClientTLS(serverName)
 	if err != nil { return err }
 	tlsConfig.InsecureSkipVerify = allowInsecure // Explicit user opt-in only.
