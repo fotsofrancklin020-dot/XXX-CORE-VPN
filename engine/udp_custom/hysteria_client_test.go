@@ -47,16 +47,28 @@ func TestProtectedPacketConnFactoryRejectsUnprotectedSocket(t *testing.T) {
 	}
 }
 
-func TestNewHysteriaClientRejectsPortHoppingUntilAdapterExists(t *testing.T) {
-	cfg := Config{
-		Server:   "vpn.example.net",
-		Ports:    "1000-2000",
-		Username: "profile-user",
-		Password: "profile-password",
+func TestPortHoppingPacketConnFactorySupportsPortRanges(t *testing.T) {
+	addr, err := udphop.ResolveUDPHopAddr("127.0.0.1:1000-2000")
+	if err != nil {
+		t.Fatalf("ResolveUDPHopAddr() returned error: %v", err)
 	}
-	_, _, err := NewHysteriaClient(cfg, "test-auth", &testSocketProtector{allow: true})
-	if err == nil || !strings.Contains(err.Error(), "port hopping is not enabled") {
-		t.Fatalf("expected explicit port-hopping limitation, got %v", err)
+	protector := &testSocketProtector{allow: true}
+	conn, err := (PortHoppingPacketConnFactory{Protector: protector}).New(addr)
+	if err != nil {
+		t.Fatalf("New() returned error: %v", err)
+	}
+	if !protector.called {
+		t.Fatal("Android socket protector was not called")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("Close() returned error: %v", err)
+	}
+}
+
+func TestPortHoppingPacketConnFactoryRequiresUDPHopAddress(t *testing.T) {
+	_, err := (PortHoppingPacketConnFactory{Protector: &testSocketProtector{allow: true}}).New(&net.UDPAddr{Port: 443})
+	if err == nil {
+		t.Fatal("expected non-UDPHop address to be rejected")
 	}
 }
 
