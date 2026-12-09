@@ -1,48 +1,37 @@
 # UDP Custom profile model
 
-This package currently provides an isolated configuration and validation layer
-for the UDP Custom integration. It validates a server hostname/IP, a UDP port,
-comma-separated ports or inclusive port ranges, account credentials, SNI,
-Auto SNI and the explicit insecure-TLS option.
+This package currently provides an isolated configuration/profile layer and a Hysteria v2 UDP transport adapter. It validates server host, single/list/range ports, credentials, SNI and TLS policy. The protected packet-connection factory applies Android `VpnService.protect(fd)`; the UDP-hop factory delegates port rotation to Hysteria's UDP-hop transport.
 
 ## Compatibility boundary
 
-This package does **not** yet implement the HTTP Custom proprietary profile
-format, the reference app's authentication serialization, a verified
-Hysteria wire handshake, SOCKS5 TCP/UDP forwarding, TUN forwarding or server
-routing.
+This package does **not** yet implement the HTTP Custom proprietary `.hc` decoder, verified HTTP Custom credential serialization, verified HTTP Custom wire handshake, SOCKS5 TCP/UDP forwarding, TUN forwarding or server routing.
 
-The existing `engine/client` speaks a separate `xcore-udp/1` protocol. A
-shared use of QUIC does not make it compatible with HTTP Custom UDP Custom.
-Never pass UDP Custom username/password as the existing XXX-CORE session
-token.
+The Android app still starts the separate `xxx-core-udp` engine, which expects a server-issued token and the `xcore-udp/1` protocol. It does not call this package. Shared use of QUIC does not make these protocols compatible. Never pass UDP Custom username/password as the existing XXX-CORE session token or invent a Hysteria `Auth` value.
 
-A profile accepted by this package is only syntactically valid; it is not
-proof that the remote endpoint supports this project's Hysteria adapter or
-HTTP Custom UDP Custom.
+A profile accepted by this package is syntactically valid only; it is not proof that the remote endpoint supports this Hysteria adapter or HTTP Custom UDP Custom.
 
 ## Profile fields
 
-- `Server`: hostname, IPv4 or IPv6 address.
+- `Server`: hostname, IPv4 or bracketed IPv6 address.
 - `Ports`: one port, comma-separated ports, or inclusive port ranges.
-- `Username` / `Password`: required account credentials. Their mapping to
-  the reference server's authentication contract is not yet verified.
+- `Username` / `Password`: required profile credentials. Their mapping to the target server authentication contract is unverified.
 - `SNI`: optional TLS server name.
 - `AutoSNI`: use the configured server host when SNI is empty.
 - `AllowInsecure`: explicit opt-in to skip TLS certificate verification.
+- Additional tuning fields are parsed/validated where supported by the profile model; their runtime semantics are not yet mapped to the reference implementation.
 
-## Current transport limitation
+## Current transport status
 
-The current Hysteria adapter accepts exactly one UDP port. It deliberately
-rejects multiple ports and ranges rather than pretending port hopping works.
-A dedicated, tested port-hopping transport and the exact reference
-authentication contract are still required before Android integration.
+- Protected UDP socket creation: implemented and unit-tested.
+- UDP port hopping: adapter implemented using Hysteria's UDP-hop transport; unit tests cover factory construction. This does not prove compatibility with the reference server.
+- Hysteria client creation: requires an externally supplied, verified authentication string. No HTTP Custom username/password conversion is implemented.
+- Android gomobile/TUN integration: not implemented for this adapter.
 
 ## Required next stages
 
-1. Decode/import the actual `.hc` profile format without exposing credentials.
-2. Verify the reference authentication mapping and Hysteria/QUIC compatibility.
-3. Implement and test SOCKS5 TCP/UDP relay.
-4. Implement and test the TUN-to-SOCKS bridge with protected Android sockets.
-5. Report CONNECTED only after handshake, route installation, reachability and
-   real bidirectional traffic have been verified.
+1. Obtain a legitimate protocol specification or controlled compatible server/test account to establish ALPN, handshake, credential serialization and packet semantics.
+2. Implement and test the authentication adapter without logging credentials.
+3. Implement SOCKS5 TCP/UDP relay and deterministic relay tests.
+4. Implement the TUN-to-relay bridge, protected Android sockets, routes and DNS handling.
+5. Wire a separate UDP Custom engine into Android without reusing the `xxx-core-udp` token contract.
+6. Report CONNECTED only after handshake, route installation, reachability and real bidirectional traffic have been verified.
