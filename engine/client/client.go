@@ -177,9 +177,5 @@ func (c *Client) Abort() error {
 	if c == nil || c.conn == nil {
 		return nil
 	}
-	err := c.conn.CloseWithError(0, "client stopped")
-	c.stream = nil
-	c.conn = nil
-	c.reader = nil
-	return err
+	return c.conn.CloseWithError(0, "client stopped")
 }
