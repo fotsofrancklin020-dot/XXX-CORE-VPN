@@ -37,8 +37,8 @@ type Engine struct {
 
 func NewEngine() *Engine { return &Engine{} }
 
-// Start takes ownership of tunFD and udpFD on every path. udpFD must already
-// have been protected with Android VpnService.protect(fd).
+// Start takes ownership of tunFD on every path. The UDP socket is created
+// natively and protected through the Android callback before its first packet.
 func (e *Engine) Start(tunFD, mtu int, host string, port int, serverName, token string, allowInsecure bool, protector SocketProtector) error {
 	e.mu.Lock()
 	if e.starting || e.running || e.client != nil {
@@ -72,7 +72,6 @@ func (e *Engine) Start(tunFD, mtu int, host string, port int, serverName, token 
 	host, serverName, token = strings.TrimSpace(host), strings.TrimSpace(serverName), strings.TrimSpace(token)
 	if host == "" || port < 1 || port > 65535 || token == "" {
 		closeFD(tunFD, "xxxcore-tun-invalid")
-		closeFD(udpFD, "xxxcore-udp-invalid")
 		return errors.New("server host, valid port and UDP credential are required")
 	}
 	if serverName == "" {
