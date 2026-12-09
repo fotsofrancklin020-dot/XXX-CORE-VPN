@@ -91,9 +91,6 @@ func ParseProfileJSON(data []byte) (Profile, error) {
 	if entry.Port == 0 {
 		return Profile{}, fmt.Errorf("UDP Custom primary port must be between 1 and 65535")
 	}
-	if entry.Name != "" && entry.Name != entry.Host {
-		// Names may be labels; do not require equality with the host.
-	}
 	cfg := Config{
 		Server: entry.Host, Ports: entry.ServerPort,
 		Username: entry.Username, Password: entry.Password,
