@@ -105,6 +105,10 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.Username) == "" || c.Password == "" {
 		return fmt.Errorf("UDP Custom username and password are required")
 	}
+	if c.RXReceive < 0 || c.TXTransfer < 0 || c.RecvWindow < 0 ||
+		c.UDPIdleTimeoutSeconds < 0 || c.TimeoutSeconds < 0 || c.MaxReconnect < 0 {
+		return fmt.Errorf("UDP Custom tuning values cannot be negative")
+	}
 	if strings.ContainsAny(c.SNI, " \t\r\n/\\") {
 		return fmt.Errorf("SNI must be a hostname without whitespace or path separators")
 	}
