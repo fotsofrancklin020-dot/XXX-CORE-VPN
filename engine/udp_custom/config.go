@@ -173,3 +173,20 @@ func validatePorts(value string) error {
 	return err
 }
 
+
+// SinglePortAddress returns a valid UDP dial address. It rejects port lists and
+// ranges because they require a dedicated port-hopping transport.
+func (c Config) SinglePortAddress() (string, error) {
+	if err := c.Validate(); err != nil {
+		return "", err
+	}
+	ranges, err := ParsePortRanges(c.Ports)
+	if err != nil {
+		return "", err
+	}
+	if len(ranges) != 1 || ranges[0].First != ranges[0].Last {
+		return "", fmt.Errorf("UDP Custom port lists and ranges require a port-hopping transport")
+	}
+	host := strings.Trim(strings.TrimSpace(c.Server), "[]")
+	return net.JoinHostPort(host, strconv.Itoa(int(ranges[0].First))), nil
+}
