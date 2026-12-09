@@ -44,3 +44,18 @@ Exported Go symbols include `ClientSession.StartConfig/Stop`, relay client sessi
 - Hysteria UDP session: https://github.com/HyNetworks/hysteria/blob/38026c0c0f023d218becccc37dae1028803e1438/core/client/udp.go
 - Hysteria UDP port hopping: https://github.com/HyNetworks/hysteria/blob/38026c0c0f023d218becccc37dae1028803e1438/extras/transport/udphop/conn.go
 - Hysteria SOCKS5 relay: https://github.com/HyNetworks/hysteria/blob/38026c0c0f023d218becccc37dae1028803e1438/app/internal/socks5/server.go
+
+
+## Additional public server-side research (2026-12-09)
+
+The public repository `http-custom/udp-custom` is an installer/manager, not the UDP Custom server source. Its tracked server payload is a prebuilt Linux x86_64 executable named `udp-custom-linux-amd64`; the implementation source is not present in the repository. The installer configures the daemon with `auth.mode = "passwords"`, stream/receive buffers, and a separate `udpgw` service listening locally on `127.0.0.1:7800`. The UDP Custom service runs the opaque server binary. Its management scripts create/manage Linux user accounts, but this alone does not establish the client authentication wire format.
+
+The repository README also describes excluding already-used UDP ports and the server configuration exposes no Hysteria ALPN, TLS, QUIC or Hysteria authentication settings. Therefore, the public server-side evidence does **not** validate the current Hysteria v2 client adapter as compatible. The correct conclusion remains that the actual server protocol is opaque until its binary or a protocol specification is legitimately analyzed.
+
+A public Hysteria issue discussing HTTP Custom's proprietary UDP behavior describes a different pattern involving UDP requests across a port sequence. That is community commentary, not a normative protocol specification; it is another reason not to equate ordinary Hysteria time-based port hopping with HTTP Custom's implementation.
+
+References:
+- https://github.com/http-custom/udp-custom (public installer/manager and binary payload)
+- https://github.com/HyNetworks/hysteria/issues/999 (community discussion referencing HTTP Custom proprietary UDP behavior)
+- https://github.com/http-custom/udp-custom/blob/main/config/config.json
+- https://github.com/http-custom/udp-custom/blob/main/config/udpgw.service
