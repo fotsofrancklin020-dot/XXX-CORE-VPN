@@ -1,31 +1,48 @@
 # UDP Custom profile model
 
-This package is the first isolated profile/configuration layer for the UDP Custom
-integration. It validates server names/IP addresses, Hysteria-style port lists
-and inclusive port ranges, credentials, SNI and port-hopping interval settings.
+This package currently provides an isolated configuration and validation layer
+for the UDP Custom integration. It validates a server hostname/IP, a UDP port,
+comma-separated ports or inclusive port ranges, account credentials, SNI,
+Auto SNI and the explicit insecure-TLS option.
 
-## Important compatibility boundary
+## Compatibility boundary
 
-This package does **not** implement the HTTP Custom proprietary profile format,
-Hysteria's authentication handshake, QUIC transport, TUN forwarding or server
-routing. The existing `engine/client` still speaks the separate
-`xcore-udp/1` protocol and requires a server implementing that protocol.
+This package does **not** yet implement the HTTP Custom proprietary profile
+format, the reference app's authentication serialization, a verified
+Hysteria wire handshake, SOCKS5 TCP/UDP forwarding, TUN forwarding or server
+routing.
 
-A profile that validates here is not proof that its remote endpoint speaks
-Hysteria or HTTP Custom UDP Custom. Do not pass its username/password as the
-existing XXX-CORE session token.
+The existing `engine/client` speaks a separate `xcore-udp/1` protocol. A
+shared use of QUIC does not make it compatible with HTTP Custom UDP Custom.
+Never pass UDP Custom username/password as the existing XXX-CORE session
+token.
+
+A profile accepted by this package is only syntactically valid; it is not
+proof that the remote endpoint supports this project's Hysteria adapter or
+HTTP Custom UDP Custom.
 
 ## Profile fields
 
 - `Server`: hostname, IPv4 or IPv6 address.
-- `Ports`: single port, comma-separated ports, or inclusive ranges.
-- `Username` / `Password`: remote UDP Custom account credentials.
+- `Ports`: one port, comma-separated ports, or inclusive port ranges.
+- `Username` / `Password`: required account credentials. Their mapping to
+  the reference server's authentication contract is not yet verified.
 - `SNI`: optional TLS server name.
 - `AutoSNI`: use the configured server host when SNI is empty.
-- `AllowInsecure`: explicit opt-in; a future TLS client must honor this only
-  when enabled by the user.
-- `HopInterval`: optional port-hopping interval.
+- `AllowInsecure`: explicit opt-in to skip TLS certificate verification.
 
-The next integration stage must establish the exact HTTP Custom 8.0.22 wire
-configuration and select a compatible Hysteria client/server implementation
-before this model is connected to Android's TUN interface.
+## Current transport limitation
+
+The current Hysteria adapter accepts exactly one UDP port. It deliberately
+rejects multiple ports and ranges rather than pretending port hopping works.
+A dedicated, tested port-hopping transport and the exact reference
+authentication contract are still required before Android integration.
+
+## Required next stages
+
+1. Decode/import the actual `.hc` profile format without exposing credentials.
+2. Verify the reference authentication mapping and Hysteria/QUIC compatibility.
+3. Implement and test SOCKS5 TCP/UDP relay.
+4. Implement and test the TUN-to-SOCKS bridge with protected Android sockets.
+5. Report CONNECTED only after handshake, route installation, reachability and
+   real bidirectional traffic have been verified.
