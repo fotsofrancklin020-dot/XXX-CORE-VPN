@@ -17,31 +17,48 @@ import (
 )
 
 // Engine is the gomobile-facing Android API for the native XXX-CORE UDP engine.
-// Start takes ownership of both file descriptors, including on failure.
 type Engine struct {
-	mu         sync.Mutex
-	client     *client.Client
-	device     *tun.FileDevice
-	packetConn net.PacketConn
-	cancel     context.CancelFunc
-	done       chan struct{}
-	running    bool
-	lastError  string
+	mu          sync.Mutex
+	client      *client.Client
+	device      *tun.FileDevice
+	packetConn  net.PacketConn
+	cancel      context.CancelFunc
+	startCancel context.CancelFunc
+	done        chan struct{}
+	starting    bool
+	running     bool
+	lastError   string
 }
 
 func NewEngine() *Engine { return &Engine{} }
 
-// Start takes ownership of the established Android TUN descriptor and of an
-// already-created UDP socket descriptor protected with VpnService.protect(fd).
-// The token is the XXX-CORE UDP server credential, not an HTTP Custom payload.
+// Start takes ownership of tunFD and udpFD on every path. udpFD must already
+// have been protected with Android VpnService.protect(fd).
 func (e *Engine) Start(tunFD, udpFD, mtu int, host string, port int, serverName, token string, allowInsecure bool) error {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	if e.running || e.client != nil {
+	if e.starting || e.running || e.client != nil {
+		e.mu.Unlock()
 		return errors.New("XXX-CORE UDP engine already started")
 	}
+	e.starting = true
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	e.startCancel = cancel
+	e.mu.Unlock()
+
+	committed := false
+	defer func() {
+		cancel()
+		e.mu.Lock()
+		e.starting = false
+		if !committed {
+			e.startCancel = nil
+		}
+		e.mu.Unlock()
+	}()
+
 	if tunFD < 0 || udpFD < 0 {
+		closeFD(tunFD, "xxxcore-tun-invalid")
+		closeFD(udpFD, "xxxcore-udp-invalid")
 		return errors.New("valid TUN and protected UDP descriptors required")
 	}
 	if mtu < 576 || mtu > 65535 {
@@ -49,9 +66,7 @@ func (e *Engine) Start(tunFD, udpFD, mtu int, host string, port int, serverName,
 		closeFD(udpFD, "xxxcore-udp-invalid")
 		return errors.New("invalid TUN MTU")
 	}
-	host = strings.TrimSpace(host)
-	serverName = strings.TrimSpace(serverName)
-	token = strings.TrimSpace(token)
+	host, serverName, token = strings.TrimSpace(host), strings.TrimSpace(serverName), strings.TrimSpace(token)
 	if host == "" || port < 1 || port > 65535 || token == "" {
 		closeFD(tunFD, "xxxcore-tun-invalid")
 		closeFD(udpFD, "xxxcore-udp-invalid")
@@ -67,10 +82,15 @@ func (e *Engine) Start(tunFD, udpFD, mtu int, host string, port int, serverName,
 		closeFD(udpFD, "xxxcore-udp-invalid")
 		return fmt.Errorf("wrap Android TUN: %w", err)
 	}
+	deviceOwned := true
+	defer func() {
+		if deviceOwned { _ = device.Close() }
+	}()
 
 	udpFile := os.NewFile(uintptr(udpFD), "xxxcore-protected-udp")
 	if udpFile == nil {
 		_ = device.Close()
+		deviceOwned = false
 		closeFD(udpFD, "xxxcore-udp-invalid")
 		return errors.New("unable to wrap protected UDP descriptor")
 	}
@@ -78,40 +98,45 @@ func (e *Engine) Start(tunFD, udpFD, mtu int, host string, port int, serverName,
 	_ = udpFile.Close() // FilePacketConn owns a duplicated descriptor.
 	if err != nil {
 		_ = device.Close()
+		deviceOwned = false
 		return fmt.Errorf("wrap protected UDP socket: %w", err)
 	}
+	packetOwned := true
+	defer func() {
+		if packetOwned { _ = packetConn.Close() }
+	}()
 
 	remote, err := net.ResolveUDPAddr("udp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
-		_ = packetConn.Close()
-		_ = device.Close()
 		return fmt.Errorf("resolve UDP server: %w", err)
 	}
 	tlsConfig, err := transport.ClientTLS(serverName)
-	if err != nil {
-		_ = packetConn.Close()
-		_ = device.Close()
-		return err
-	}
-	tlsConfig.InsecureSkipVerify = allowInsecure // Explicitly controlled by the user.
+	if err != nil { return err }
+	tlsConfig.InsecureSkipVerify = allowInsecure // Explicit user opt-in only.
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
 	udpClient, err := client.DialWithPacketConn(ctx, packetConn, remote, tlsConfig, transport.DefaultQUICConfig(), token)
 	if err != nil {
-		_ = packetConn.Close()
-		_ = device.Close()
 		return fmt.Errorf("XXX-CORE UDP handshake: %w", err)
 	}
 
 	runCtx, runCancel := context.WithCancel(context.Background())
-	e.client = udpClient
-	e.device = device
-	e.packetConn = packetConn
-	e.cancel = runCancel
-	e.done = make(chan struct{})
+	e.mu.Lock()
+	if ctx.Err() != nil || !e.starting {
+		e.mu.Unlock()
+		runCancel()
+		_ = udpClient.Abort()
+		return errors.New("XXX-CORE UDP start cancelled")
+	}
+	e.client, e.device, e.packetConn = udpClient, device, packetConn
+	e.cancel, e.done = runCancel, make(chan struct{})
+	e.startCancel = nil
 	e.running = true
 	e.lastError = ""
+	committed = true
+	deviceOwned, packetOwned = false, false
+	done := e.done
+	e.mu.Unlock()
+
 	go func() {
 		runErr := udpClient.RunTunnel(runCtx, device)
 		e.mu.Lock()
@@ -120,24 +145,22 @@ func (e *Engine) Start(tunFD, udpFD, mtu int, host string, port int, serverName,
 		}
 		e.running = false
 		e.mu.Unlock()
-		close(e.done)
+		close(done)
 	}()
 	return nil
 }
 
-// Stop interrupts QUIC and TUN I/O and waits for the packet pumps to exit.
+// Stop cancels either an in-progress handshake or an active tunnel.
 func (e *Engine) Stop() error {
 	e.mu.Lock()
-	if e.client == nil && e.device == nil && e.packetConn == nil {
-		e.running = false
-		e.mu.Unlock()
-		return nil
-	}
+	startCancel := e.startCancel
 	cancel, c, d, pc, done := e.cancel, e.client, e.device, e.packetConn, e.done
+	e.startCancel = nil
 	e.client, e.device, e.packetConn, e.cancel, e.done = nil, nil, nil, nil, nil
 	e.running = false
 	e.mu.Unlock()
 
+	if startCancel != nil { startCancel() }
 	if cancel != nil { cancel() }
 	if c != nil { _ = c.Abort() }
 	if d != nil { _ = d.Close() }
