@@ -8,6 +8,61 @@ import (
 	"time"
 )
 
+
+// PortRange is one inclusive UDP destination-port interval.
+type PortRange struct {
+	First uint16
+	Last  uint16
+}
+
+// ParsePortRanges converts a comma-separated port list into inclusive ranges.
+// Examples: "443", "443,8443", "1000-2000,3000".
+// It deliberately preserves ranges instead of expanding them, so "1-65535"
+// remains constant-size and can be passed to a port-hopping transport.
+func ParsePortRanges(value string) ([]PortRange, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, fmt.Errorf("UDP Custom port or port range is required")
+	}
+	parts := strings.Split(value, ",")
+	ranges := make([]PortRange, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, fmt.Errorf("empty item in UDP Custom port list")
+		}
+		bounds := strings.Split(part, "-")
+		if len(bounds) > 2 {
+			return nil, fmt.Errorf("invalid UDP Custom port range %q", part)
+		}
+		first, err := parsePort(bounds[0])
+		if err != nil {
+			return nil, err
+		}
+		last := first
+		if len(bounds) == 2 {
+			last, err = parsePort(bounds[1])
+			if err != nil || last < first {
+				return nil, fmt.Errorf("invalid UDP Custom port range %q", part)
+			}
+		}
+		ranges = append(ranges, PortRange{First: first, Last: last})
+	}
+	return ranges, nil
+}
+
+func parsePort(value string) (uint16, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.HasPrefix(value, "+") {
+		return 0, fmt.Errorf("invalid UDP Custom port %q", value)
+	}
+	port, err := strconv.ParseUint(value, 10, 16)
+	if err != nil || port == 0 {
+		return 0, fmt.Errorf("invalid UDP Custom port %q", value)
+	}
+	return uint16(port), nil
+}
+
 // Config is the normalized HTTP Custom-style UDP Custom profile.
 // It describes connection settings only; it does not implement the Hysteria wire protocol.
 type Config struct {
@@ -124,34 +179,6 @@ func (c Config) EffectiveSNI() string {
 }
 
 func validatePorts(value string) error {
-	for _, part := range strings.Split(value, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			return fmt.Errorf("empty item in UDP Custom port list")
-		}
-		bounds := strings.Split(part, "-")
-		if len(bounds) > 2 {
-			return fmt.Errorf("invalid UDP Custom port range %q", part)
-		}
-		startText := strings.TrimSpace(bounds[0])
-		if startText == "" || strings.HasPrefix(startText, "+") {
-			return fmt.Errorf("invalid UDP Custom port %q", bounds[0])
-		}
-		start, err := strconv.Atoi(startText)
-		if err != nil || start < 1 || start > 65535 {
-			return fmt.Errorf("invalid UDP Custom port %q", bounds[0])
-		}
-		end := start
-		if len(bounds) == 2 {
-			endText := strings.TrimSpace(bounds[1])
-			if endText == "" || strings.HasPrefix(endText, "+") {
-				return fmt.Errorf("invalid UDP Custom port range %q", part)
-			}
-			end, err = strconv.Atoi(endText)
-			if err != nil || end < start || end > 65535 {
-				return fmt.Errorf("invalid UDP Custom port range %q", part)
-			}
-		}
-	}
-	return nil
+	_, err := ParsePortRanges(value)
+	return err
 }
