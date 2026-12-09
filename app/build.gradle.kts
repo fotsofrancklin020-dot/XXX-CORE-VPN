@@ -54,8 +54,7 @@ android {
 }
 
 dependencies {
-    // Keep the legacy engine during the staged migration; native bridge linked for validation.
-    implementation(files("libs/ThroneCore.aar"))
+    // Native XXX-CORE UDP engine; no legacy VPN core dependency.
     implementation(files("libs/XXXCoreUDP.aar"))
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
