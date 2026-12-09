@@ -109,3 +109,20 @@ func TestSinglePortAddressRejectsPortListsAndRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRejectsNegativeTuningValues(t *testing.T) {
+	base := Config{Server: "vpn.example.net", Ports: "443", Username: "user", Password: "pass"}
+	tests := []Config{
+		{Server: base.Server, Ports: base.Ports, Username: base.Username, Password: base.Password, RXReceive: -1},
+		{Server: base.Server, Ports: base.Ports, Username: base.Username, Password: base.Password, TXTransfer: -1},
+		{Server: base.Server, Ports: base.Ports, Username: base.Username, Password: base.Password, RecvWindow: -1},
+		{Server: base.Server, Ports: base.Ports, Username: base.Username, Password: base.Password, UDPIdleTimeoutSeconds: -1},
+		{Server: base.Server, Ports: base.Ports, Username: base.Username, Password: base.Password, TimeoutSeconds: -1},
+		{Server: base.Server, Ports: base.Ports, Username: base.Username, Password: base.Password, MaxReconnect: -1},
+	}
+	for _, cfg := range tests {
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("Validate(%+v) expected negative tuning value error", cfg)
+		}
+	}
+}
