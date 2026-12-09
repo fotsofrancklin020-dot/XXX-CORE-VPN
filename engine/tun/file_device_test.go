@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 	"time"
+	"syscall"
 )
 
 func TestNewFileDeviceRejectsInvalidMTU(t *testing.T) {
@@ -16,9 +17,11 @@ func TestNewFileDeviceRejectsInvalidMTU(t *testing.T) {
 func TestFileDeviceReadsAndWritesPacket(t *testing.T) {
 	readFD, writeFD, err := os.Pipe()
 	if err != nil { t.Fatal(err) }
-	device, err := NewFileDevice(uintptr(readFD.Fd()), 1500)
+	dupFD, err := syscall.Dup(int(readFD.Fd()))
 	if err != nil { t.Fatal(err) }
-	_ = readFD.Close() // device now owns the descriptor
+	device, err := NewFileDevice(uintptr(dupFD), 1500)
+	if err != nil { t.Fatal(err) }
+	_ = readFD.Close()
 	defer device.Close()
 
 	want := []byte{0x45, 0x00, 0x00, 0x14}
@@ -36,9 +39,11 @@ func TestFileDeviceReadsAndWritesPacket(t *testing.T) {
 func TestFileDeviceWritePacket(t *testing.T) {
 	readFD, writeFD, err := os.Pipe()
 	if err != nil { t.Fatal(err) }
-	device, err := NewFileDevice(uintptr(writeFD.Fd()), 1500)
+	dupFD, err := syscall.Dup(int(writeFD.Fd()))
 	if err != nil { t.Fatal(err) }
-	_ = writeFD.Close() // device now owns the descriptor
+	device, err := NewFileDevice(uintptr(dupFD), 1500)
+	if err != nil { t.Fatal(err) }
+	_ = writeFD.Close()
 	defer device.Close()
 
 	want := []byte{0x60, 0x00, 0x00, 0x00}
