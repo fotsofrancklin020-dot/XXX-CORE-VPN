@@ -59,3 +59,10 @@ References:
 - https://github.com/HyNetworks/hysteria/issues/999 (community discussion referencing HTTP Custom proprietary UDP behavior)
 - https://github.com/http-custom/udp-custom/blob/main/config/config.json
 - https://github.com/http-custom/udp-custom/blob/main/config/udpgw.service
+
+
+### Clarification from Hysteria issue #999
+
+Issue #999 is not a protocol specification. Its author describes a proprietary behavior as sending a UDP request for each new connection to sequential ports (example range 6000–60000), and explicitly frames the use case as bypassing captive portals / expired data packages. This is materially different from Hysteria's timer-based UDP port hopping. The issue contains no packet format, authentication algorithm, encryption details, server implementation, or interoperable test vectors.
+
+XXX-CORE will not implement captive-portal or expired-plan circumvention. Any production UDP Custom implementation must be tested against an authorized server and documented authentication/wire-protocol specification. Legitimate port selection/hopping can be implemented only as ordinary transport behavior, not as a mechanism to evade network access controls.
