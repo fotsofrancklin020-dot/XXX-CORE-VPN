@@ -81,7 +81,6 @@ func (e *Engine) Start(tunFD, mtu int, host string, port int, serverName, token 
 	device, err := tun.NewFileDevice(uintptr(tunFD), mtu)
 	if err != nil {
 		closeFD(tunFD, "xxxcore-tun-invalid")
-		closeFD(udpFD, "xxxcore-udp-invalid")
 		return fmt.Errorf("wrap Android TUN: %w", err)
 	}
 	deviceOwned := true
