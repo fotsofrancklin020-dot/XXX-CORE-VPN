@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"sync/atomic"
 
@@ -37,6 +38,34 @@ func Dial(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *q
 	if err != nil {
 		return nil, fmt.Errorf("QUIC connection: %w", err)
 	}
+	return authenticate(ctx, conn, token)
+}
+
+// DialWithPacketConn dials through a caller-provided UDP PacketConn.
+// Android callers can create the UDP socket, call VpnService.protect(fd),
+// and then pass the protected socket here. The caller retains ownership of
+// packetConn and must keep it open for the lifetime of the QUIC connection.
+func DialWithPacketConn(ctx context.Context, packetConn net.PacketConn, remoteAddr net.Addr, tlsConfig *tls.Config, quicConfig *quic.Config, token string) (*Client, error) {
+	if packetConn == nil {
+		return nil, errors.New("UDP packet connection required")
+	}
+	if remoteAddr == nil {
+		return nil, errors.New("server address required")
+	}
+	if tlsConfig == nil {
+		return nil, errors.New("TLS configuration required")
+	}
+	if token == "" {
+		return nil, errors.New("authentication token required")
+	}
+	conn, err := quic.Dial(ctx, packetConn, remoteAddr, tlsConfig, quicConfig)
+	if err != nil {
+		return nil, fmt.Errorf("QUIC connection: %w", err)
+	}
+	return authenticate(ctx, conn, token)
+}
+
+func authenticate(ctx context.Context, conn *quic.Conn, token string) (*Client, error) {
 	stream, err := conn.OpenStreamSync(ctx)
 	if err != nil {
 		conn.CloseWithError(1, "stream unavailable")
