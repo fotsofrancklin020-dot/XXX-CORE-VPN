@@ -189,9 +189,9 @@ class MainActivity : Activity() {
                 else -> "CONNEXION EN COURS"
             }
             serverCardView.text = if (host.isBlank()) {
-                "SERVEUR\\nUDP CUSTOM · aucun serveur configuré"
+                "SERVEUR\nUDP CUSTOM · aucun serveur configuré"
             } else {
-                "SERVEUR\\nUDP CUSTOM · $host\\nPORT(S) : $ports\\nÉTAT : $state"
+                "SERVEUR\nUDP CUSTOM · $host\nPORT(S) : $ports\nÉTAT : $state"
             }
             serverCardView.alpha = 1f
             return
