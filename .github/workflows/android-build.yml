@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/xxx-core-udp-android-integration
+      - feature/xxx-core-android-bridge
   pull_request:
     branches:
       - main
@@ -55,6 +56,31 @@ jobs:
             echo "===== $class ====="
             javap -classpath /tmp/throne-classes.jar -public "$class" || true
           done <<< "$classes"
+
+      - name: Set up Go for native XXX-CORE UDP bridge
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.4'
+
+      - name: Set up Android SDK for native XXX-CORE UDP bridge
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android NDK for native XXX-CORE UDP bridge
+        run: |
+          sdkmanager --install "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Build native XXX-CORE UDP Android AAR
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          go get -tool golang.org/x/mobile/cmd/gobind
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          gomobile init
+          gomobile bind -v -target=android/arm64 -androidapi=24 -o ../app/libs/XXXCoreUDP.aar ./mobile
+          test -s ../app/libs/XXXCoreUDP.aar
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
