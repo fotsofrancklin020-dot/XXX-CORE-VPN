@@ -1,0 +1,64 @@
+package udpcustom
+
+import (
+	"testing"
+	"time"
+)
+
+func TestValidateAcceptsPortListsAndRanges(t *testing.T) {
+	tests := []Config{
+		{Server: "vpn.example.net", Ports: "443", Username: "user", Password: "pass"},
+		{Server: "173.214.164.104", Ports: "1-65535", Username: "user", Password: "pass"},
+		{Server: "[2001:db8::1]", Ports: "443,8443-9000", Username: "user", Password: "pass"},
+	}
+	for _, cfg := range tests {
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Validate(%+v) returned error: %v", cfg, err)
+		}
+	}
+}
+
+func TestValidateRejectsInvalidProfiles(t *testing.T) {
+	tests := []Config{
+		{Ports: "443", Username: "user", Password: "pass"},
+		{Server: "vpn.example.net", Ports: "0", Username: "user", Password: "pass"},
+		{Server: "vpn.example.net", Ports: "9000-8000", Username: "user", Password: "pass"},
+		{Server: "vpn.example.net", Ports: "443,,8443", Username: "user", Password: "pass"},
+		{Server: "vpn.example.net", Ports: "443", Username: "", Password: "pass"},
+		{Server: "vpn.example.net", Ports: "443", Username: "user", Password: ""},
+		{Server: "vpn.example.net", Ports: "443", Username: "user", Password: "pass", SNI: "bad sni"},
+		{Server: "vpn.example.net", Ports: "443", Username: "user", Password: "pass", HopInterval: 2 * time.Second},
+	}
+	for _, cfg := range tests {
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("Validate(%+v) expected an error", cfg)
+		}
+	}
+}
+
+func TestEffectiveSNI(t *testing.T) {
+	cfg := Config{Server: "vpn.example.net", AutoSNI: true}
+	if got := cfg.EffectiveSNI(); got != "vpn.example.net" {
+		t.Fatalf("EffectiveSNI() = %q, want server hostname", got)
+	}
+	cfg.SNI = "front.example.net"
+	if got := cfg.EffectiveSNI(); got != "front.example.net" {
+		t.Fatalf("EffectiveSNI() = %q, want explicit SNI", got)
+	}
+	cfg.SNI = ""
+	cfg.AutoSNI = false
+	if got := cfg.EffectiveSNI(); got != "" {
+		t.Fatalf("EffectiveSNI() = %q, want empty", got)
+	}
+}
+
+func TestServerAddress(t *testing.T) {
+	cfg := Config{Server: "2001:db8::1", Ports: "443-445", Username: "u", Password: "p"}
+	got, err := cfg.ServerAddress()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "[2001:db8::1]:443-445" {
+		t.Fatalf("ServerAddress() = %q", got)
+	}
+}
