@@ -1,0 +1,50 @@
+package udpcustom
+
+import (
+	"net"
+	"strings"
+	"testing"
+)
+
+type testSocketProtector struct {
+	called bool
+	allow  bool
+}
+
+func (p *testSocketProtector) Protect(_ int) bool {
+	p.called = true
+	return p.allow
+}
+
+func TestProtectedPacketConnFactoryRequiresProtector(t *testing.T) {
+	factory := ProtectedPacketConnFactory{}
+	if _, err := factory.New(&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443}); err == nil {
+		t.Fatal("expected missing Android socket protector to fail")
+	}
+}
+
+func TestNewHysteriaClientRejectsPortHoppingUntilAdapterExists(t *testing.T) {
+	cfg := Config{
+		Server:   "vpn.example.net",
+		Ports:    "1000-2000",
+		Username: "profile-user",
+		Password: "profile-password",
+	}
+	_, _, err := NewHysteriaClient(cfg, "test-auth", &testSocketProtector{allow: true})
+	if err == nil || !strings.Contains(err.Error(), "port hopping is not enabled") {
+		t.Fatalf("expected explicit port-hopping limitation, got %v", err)
+	}
+}
+
+func TestNewHysteriaClientRequiresVerifiedAuth(t *testing.T) {
+	cfg := Config{
+		Server:   "vpn.example.net",
+		Ports:    "443",
+		Username: "profile-user",
+		Password: "profile-password",
+	}
+	_, _, err := NewHysteriaClient(cfg, "", &testSocketProtector{allow: true})
+	if err == nil || !strings.Contains(err.Error(), "verified Hysteria authentication") {
+		t.Fatalf("expected missing verified auth error, got %v", err)
+	}
+}
