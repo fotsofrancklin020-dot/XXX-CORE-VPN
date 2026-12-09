@@ -1,87 +1,61 @@
 # XXX-CORE UDP Custom — compatibility audit
 
-Date: 2026-12-09
+Date: 2026-12-09  
 Target branch: `feature/xxx-core-android-bridge`
 
 ## Executive result
 
-The Android ARM64 app builds, and the repository contains a working laboratory QUIC/TLS client implementation for the proprietary XXX-CORE protocol. This does **not** establish compatibility with HTTP Custom's UDP Custom service.
+The Android ARM64 app build and the isolated UDP engine tests have passed on the preceding validated revision. The repository now contains UDP Custom profile parsing/validation, a protected UDP socket factory, a Hysteria v2 client constructor and a UDP port-hopping factory.
 
-The UDP Custom form and the native engine currently have different configuration contracts. Do not label the current engine as HTTP Custom-compatible and do not report a production VPN connection until a compatible server and end-to-end forwarding test exist.
+**HTTP Custom UDP Custom is not yet operational end-to-end.** Android still launches the separate `xxx-core-udp` engine. The Hysteria adapter is not wired into gomobile, the Android service or the TUN packet path. The exact HTTP Custom authentication and wire protocol remain unverified.
 
-## Confirmed repository findings
+## Confirmed implementation
 
-### Android configuration path
+- `engine/udp_custom` validates server host, port lists/ranges, credentials, SNI and TLS policy.
+- Profile JSON parsing is deliberately separate from the `xxx-core-udp` token configuration.
+- `ProtectedPacketConnFactory` requests Android socket protection before UDP traffic.
+- `PortHoppingPacketConnFactory` uses Hysteria's UDP-hop transport.
+- `NewHysteriaClient` refuses to start without a non-empty authentication value supplied by the caller. It does not derive that value from username/password.
+- Unit tests cover configuration parsing/validation and transport-factory behavior.
 
-- `MainActivity.showVpnAuthorizationGranted()` reads `imported_vmess_outbound` and refuses to start if it is blank.
-- The service receives this outbound JSON through `EXTRA_OUTBOUND_JSON`.
-- `FrankVpnService.startTunnel()` accepts only `type = xxx-core-udp`.
-- `NativeUdpEngine.start()` requires `server`, one `server_port`, and a non-empty `token`; it optionally accepts `server_name`, `mtu`, and `allow_insecure`.
-- The UI's UDP Custom form stores `udp_server`, `udp_ports`, `udp_username`, `udp_password`, `udp_sni`, `udp_auto_sni`, and `udp_allow_insecure`. These values are not currently converted into a compatible native-engine configuration.
-- The server card still reads the imported VMess outbound, so it can display stale or unrelated server details when the user has selected UDP Custom.
+## Confirmed Android limitation
 
-### Go engine contract
+- `FrankVpnService.startTunnel()` accepts `type = xxx-core-udp`.
+- `NativeUdpEngine.kt` calls gomobile `mobile.Engine`, whose Go implementation uses the custom `xcore-udp/1` protocol and server-issued token.
+- The Android UDP Custom form values are not currently passed into `engine/udp_custom`.
+- No SOCKS5 TCP/UDP relay or UDP Custom TUN bridge is connected to Android.
+- The current service's successful native start is not evidence of HTTP Custom server compatibility or public Internet reachability.
 
-- Android calls gomobile `Mobile.NewEngine().Start(... host, port, serverName, token, allowInsecure, protector)`.
-- The Go client creates a protected UDP socket, performs TLS/QUIC setup, then authenticates on a QUIC stream by writing a newline-terminated token.
-- The current client expects an `OK <session-id>` response.
-- IP packets are sent as custom XXX-CORE QUIC DATAGRAM payloads with the `XCORE` header and a 1,200-byte maximum payload.
-- The client uses ALPN `xcore-udp/1` through the transport TLS configuration.
-- The current server's packet handler is optional. Without a packet handler, received datagrams are decoded and discarded rather than forwarded to the public Internet.
-- The Android TUN MTU is configured as 1,400 while the custom datagram payload ceiling is 1,200. This needs an explicit MTU/packet-size design and tests.
+## Reference evidence and limits
 
-### HTTP Custom reference analysis
+The supplied HTTP Custom APK contains a private `dev.epro/udp-custom/app` module, a private/local Hysteria core replacement, a QUIC fork, SOCKS5 TCP/UDP symbols and TUN bridge libraries. This supports a broad Hysteria-to-SOCKS-to-TUN architecture hypothesis only.
 
-Static analysis of the supplied HTTP Custom 8.0.22 Patch 2 ARM64 library identified a distinct Go module path `dev.epro/udp-custom/app`, Hysteria Core / QUIC dependencies, TLS and QUIC client configuration functions, and a local SOCKS5 bridge with TCP and UDP handlers.
+The APK does not provide the private source code or enough evidence to establish:
+- exact ALPN and QUIC version compatibility;
+- username/password serialization and authentication framing;
+- server-side packet framing and forwarding semantics;
+- exact mapping of profile tuning flags.
 
-These observations establish the broad architecture family only. They do **not** reveal enough to assert the exact ALPN, authentication framing, transport options, server-side forwarding behavior, or compatibility with a given `.hc` profile. The wider APK also contains unrelated networking components; symbols must be attributed to their module before conclusions are made.
+The opaque `.hc` profiles are not plain JSON. The app's proprietary decoder is not reproduced here. Do not guess its encryption/decryption or authentication behavior.
 
 ## Blocking gaps
 
-1. **Wire protocol:** XXX-CORE's `xcore-udp/1`, token line-authentication, XCORE datagram framing and session ID are proprietary. Shared use of QUIC does not make them Hysteria-compatible.
-2. **Credentials:** the UI username/password pair cannot safely or correctly be converted into the current XXX-CORE token. The remote server's authentication contract must be established first.
-3. **Port selection:** UI supports a port/range string, while the Go API accepts one integer port. Parsing and fallback behavior are not defined.
-4. **Server forwarding:** a production server needs TUN or equivalent packet injection, IPv4/IPv6 forwarding, return traffic, routing, NAT/firewall policy, MTU handling and session isolation.
-5. **Connection truthfulness:** QUIC handshake success and local byte counters do not prove Internet reachability. CONNECTED must require bidirectional packet flow plus a successful end-to-end connectivity probe.
-6. **Lifecycle/security:** test cancellation during DNS, socket protection, handshake and tunnel start; validate certificate/SNI behavior; ensure credentials are not logged or included in notifications/telemetry.
+1. **Authentication and wire compatibility:** no verified mapping from HTTP Custom credentials to Hysteria `Auth`; public Hysteria v2.14.0 compatibility with the reference server is not established.
+2. **SOCKS relay:** no TCP/UDP SOCKS5 relay implementation is connected to this adapter.
+3. **TUN bridge:** no packet translation/forwarding path connects Android TUN traffic to the Hysteria adapter.
+4. **Android lifecycle:** no separate gomobile UDP Custom API is exposed or called by the service.
+5. **Server routing:** server-side TUN/NAT/forwarding behavior and return traffic have not been tested.
+6. **Connection truthfulness:** a transport handshake or local engine-running flag is not proof of Internet access; require bidirectional traffic and an end-to-end reachability probe.
 
-## Required implementation sequence
+## Safe implementation sequence
 
-### Phase A — Freeze and specify
+1. Obtain a legitimate protocol specification or controlled compatible server/test account. Establish ALPN, QUIC compatibility, authentication, packet framing and relay semantics.
+2. Implement and test the verified authentication adapter.
+3. Implement SOCKS5 TCP/UDP relay with unit and integration tests.
+4. Implement a TUN-to-relay bridge with IPv4/IPv6, MTU, DNS, cancellation and Android socket-protection tests.
+5. Expose a separate gomobile API and wire it into Android's selected UDP Custom profile path.
+6. Verify ARM64 build, install on the target device, real TCP/UDP traffic, DNS, IPv4/IPv6 and failure handling.
 
-- Preserve the current XXX-CORE protocol as a separate protocol until compatibility is proven.
-- Document the reference protocol only from verified evidence or a legitimate server specification.
-- Record exact client/server negotiation, ALPN, authentication, packet framing, congestion, keepalive, reconnect and error semantics.
-- Do not copy third-party proprietary implementation code or bypass profile encryption.
+## Release decision
 
-### Phase B — Build a compatibility test harness
-
-- Use a server implementation that is explicitly compatible with the intended protocol.
-- Test TLS/SNI, authentication success/failure, TCP and UDP relay, packet sizes, IPv4/IPv6, loss, reconnect and cancellation.
-- Add deterministic integration tests and packet captures with secrets redacted.
-- Verify that a real destination receives requests and that replies return through the tunnel.
-
-### Phase C — Android adapter
-
-- Introduce a typed UDP Custom configuration model with host, parsed port candidates, username, password, SNI policy and certificate policy.
-- Keep secrets in secure storage and pass them only through the runtime boundary.
-- Add a separate engine adapter for the compatible transport; do not overload the current `token` field.
-- Update server-card display and start/stop lifecycle to use the selected protocol profile.
-- Preserve FREE, ADMIN and PAID authorization behavior.
-
-### Phase D — Release gates
-
-Do not publish a working/connected claim until all gates pass:
-
-- Go unit and integration tests.
-- ARM64 gomobile/AAR build.
-- Android APK build and install on the target device.
-- Server authentication and TLS/SNI tests.
-- Bidirectional TCP and UDP traffic.
-- IPv4 and IPv6 routing and DNS checks.
-- No false CONNECTED state when forwarding is unavailable.
-- No credential leakage in logs, notifications, crash reports or telemetry.
-
-## Current decision
-
-**No protocol conversion or production compatibility patch should be merged yet.** The next code change should follow a verified protocol specification and a compatible server test target. The current XXX-CORE engine remains a separate experimental transport and must be labeled accordingly.
+Do not label the current APK as HTTP Custom UDP Custom-compatible and do not claim a working connection. Keep the existing `xxx-core-udp` protocol separate. The remaining gaps require verified protocol behavior and a compatible server target; guessing credential conversion or packet framing would create a false implementation.
