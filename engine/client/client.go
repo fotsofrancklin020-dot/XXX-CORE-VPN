@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/fotsofrancklin020-dot/xxx-core-udp/protocol/v1"
 	"github.com/quic-go/quic-go"
@@ -17,6 +18,9 @@ type Client struct {
 	stream *quic.Stream
 	reader *bufio.Reader
 	ID     string
+	uploadBytes atomic.Uint64
+	downloadBytes atomic.Uint64
+	sequence atomic.Uint32
 }
 
 func Dial(ctx context.Context, addr string, tlsConfig *tls.Config, quicConfig *quic.Config, token string) (*Client, error) {
@@ -73,7 +77,9 @@ func (c *Client) SendIPPacket(sequence uint32, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return c.conn.SendDatagram(encoded)
+	if err := c.conn.SendDatagram(encoded); err != nil { return err }
+	c.uploadBytes.Add(uint64(len(data)))
+	return nil
 }
 
 func (c *Client) ReceiveIPPacket(ctx context.Context) (v1.Packet, error) {
@@ -95,6 +101,7 @@ func (c *Client) ReceiveIPPacket(ctx context.Context) (v1.Packet, error) {
 	if packet.SessionID != expectedID {
 		return v1.Packet{}, errors.New("session ID mismatch")
 	}
+	c.downloadBytes.Add(uint64(len(packet.Data)))
 	return packet, nil
 }
 
