@@ -24,7 +24,9 @@ func (c *Client) Stats() TrafficStats {
 }
 
 // RunTunnel pumps IPv4/IPv6 packets between the Android/Linux TUN device
-// and the authenticated QUIC session. It does not configure server routing.
+// and the authenticated QUIC session. It takes ownership of device and closes
+// it on every exit so a blocked TUN read is interrupted. It does not configure
+// server routing.
 func (c *Client) RunTunnel(ctx context.Context, device tun.Device) error {
 	if c == nil || c.conn == nil {
 		return errors.New("client not connected")
@@ -38,6 +40,7 @@ func (c *Client) RunTunnel(ctx context.Context, device tun.Device) error {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	defer device.Close()
 	errs := make(chan error, 2)
 
 	go func() {
