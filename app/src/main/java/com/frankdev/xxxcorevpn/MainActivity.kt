@@ -368,11 +368,111 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showUdpCustomConfigDialog() {
+        val density = resources.displayMetrics.density
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * density).toInt(), (8 * density).toInt(), (20 * density).toInt(), 0)
+        }
+        fun field(label: String, key: String, hintText: String, secret: Boolean = false): EditText {
+            content.addView(TextView(this).apply {
+                text = label
+                textSize = 12f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(android.graphics.Color.LTGRAY)
+                setPadding(0, (10 * density).toInt(), 0, (4 * density).toInt())
+            })
+            return EditText(this).apply {
+                hint = hintText
+                setSingleLine(true)
+                textSize = 14f
+                setTextColor(android.graphics.Color.WHITE)
+                setHintTextColor(android.graphics.Color.GRAY)
+                inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(android.graphics.Color.rgb(35, 37, 48))
+                    cornerRadius = 12f * density
+                    setStroke((1 * density).toInt(), android.graphics.Color.rgb(75, 78, 95))
+                }
+                setPadding((12 * density).toInt(), (10 * density).toInt(), (12 * density).toInt(), (10 * density).toInt())
+                setText(SecurePreferenceStore.getString(this@MainActivity, key, "").orEmpty())
+                content.addView(this, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            }
+        }
+        val host = field("SERVER HOST / IP", "udp_server", "hostname ou adresse IP")
+        val ports = field("SERVER PORTS", "udp_ports", "ex. 443 ou 1-65535")
+        val username = field("USERNAME", "udp_username", "Identifiant UDP Custom")
+        val password = field("PASSWORD", "udp_password", "Mot de passe", true)
+        val sni = field("TLS · SNI", "udp_sni", "Facultatif · nom SNI")
+        val autoSni = CheckBox(this).apply {
+            text = "Auto SNI · utiliser le serveur si SNI vide"
+            setTextColor(android.graphics.Color.WHITE)
+            isChecked = getPreferences(MODE_PRIVATE).getBoolean("udp_auto_sni", true)
+        }
+        val allowInsecure = CheckBox(this).apply {
+            text = "Allow insecure · accepter certificat non vérifié"
+            setTextColor(android.graphics.Color.WHITE)
+            isChecked = getPreferences(MODE_PRIVATE).getBoolean("udp_allow_insecure", false)
+        }
+        content.addView(autoSni)
+        content.addView(allowInsecure)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("UDP CUSTOM · ACCOUNT")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setNegativeButton("ANNULER", null)
+            .setPositiveButton("ENREGISTRER", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val server = host.text.toString().trim()
+                val portList = ports.text.toString().trim()
+                val user = username.text.toString().trim()
+                val pass = password.text.toString()
+                val serverName = sni.text.toString().trim()
+                if (server.isBlank() || server.any { it.isWhitespace() }) {
+                    host.error = "Serveur obligatoire"
+                    return@setOnClickListener
+                }
+                if (portList.isBlank() || !portList.matches(Regex("[0-9,; -]+"))) {
+                    ports.error = "Port ou plage invalide"
+                    return@setOnClickListener
+                }
+                if (user.isBlank() || pass.isBlank()) {
+                    if (user.isBlank()) username.error = "Identifiant obligatoire"
+                    if (pass.isBlank()) password.error = "Mot de passe obligatoire"
+                    return@setOnClickListener
+                }
+                if (serverName.any { it.isWhitespace() }) {
+                    sni.error = "SNI invalide"
+                    return@setOnClickListener
+                }
+                SecurePreferenceStore.putStrings(this, mapOf(
+                    "udp_server" to server,
+                    "udp_ports" to portList,
+                    "udp_username" to user,
+                    "udp_password" to pass,
+                    "udp_sni" to serverName
+                ))
+                getPreferences(MODE_PRIVATE).edit()
+                    .putBoolean("udp_auto_sni", autoSni.isChecked)
+                    .putBoolean("udp_allow_insecure", allowInsecure.isChecked)
+                    .putString("custom_setup_protocol", "UDP CUSTOM")
+                    .putString("custom_setup_variant", "UDP Custom")
+                    .apply()
+                Toast.makeText(this, "Profil UDP Custom enregistré. Compatibilité serveur à valider.", Toast.LENGTH_LONG).show()
+                refreshCustomSetupCard()
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
     private fun showCustomSetupDialog() {
         val prefs = getPreferences(MODE_PRIVATE)
         val protocolNames = arrayOf(
             "OPENVPN",
             "SSH",
+            "DNSTT",
             "V2RAY",
             "VMESS",
             "VLESS",
@@ -423,6 +523,11 @@ class MainActivity : Activity() {
                 .setTitle("CUSTOM SETUP · SUB VARIANT")
                 .setSingleChoiceItems(variants, selected) { dialog, which ->
                     val variant = variants[which]
+                    if (protocol == "UDP CUSTOM") {
+                        dialog.dismiss()
+                        showUdpCustomConfigDialog()
+                        return@setSingleChoiceItems
+                    }
                     val importedRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
                     if (importedRaw.isNullOrBlank()) {
                         dialog.dismiss()
@@ -471,7 +576,16 @@ class MainActivity : Activity() {
                         }
 
                         dialog.dismiss()
-                        showDnsModeSelection(protocol, variant)
+                        if (protocol in setOf("SSH", "DNSTT", "UDP REQUEST", "ZIVUDP", "OPENVPN")) {
+                            prefs.edit()
+                                .putString("custom_setup_protocol", protocol)
+                                .putString("custom_setup_variant", variant)
+                                .apply()
+                            refreshCustomSetupCard()
+                            Toast.makeText(this, "$protocol · $variant enregistré sans DNS Mode.", Toast.LENGTH_LONG).show()
+                        } else {
+                            showDnsModeSelection(protocol, variant)
+                        }
                     } catch (_: Exception) {
                         Toast.makeText(this, "Configuration importée illisible. Le profil n'a pas été modifié.", Toast.LENGTH_LONG).show()
                     }
@@ -524,7 +638,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, 6)
         })
         panel.addView(TextView(this).apply {
-            text = "Sélectionne un protocole pour configurer ses variantes et son mode DNS."
+            text = "Sélectionne un protocole. Chaque famille possède ses propres réglages."
             textSize = 14f
             setTextColor(android.graphics.Color.GRAY)
             setPadding(0, 0, 0, 14)
