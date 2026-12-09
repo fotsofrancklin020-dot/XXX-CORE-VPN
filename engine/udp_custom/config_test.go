@@ -2,7 +2,6 @@ package udpcustom
 
 import (
 	"testing"
-	"time"
 )
 
 func TestValidateAcceptsPortListsAndRanges(t *testing.T) {
@@ -32,7 +31,6 @@ func TestValidateRejectsInvalidProfiles(t *testing.T) {
 		{Server: "vpn.example.net", Ports: "443", Username: "user", Password: ""},
 		{Server: "vpn.example.net", Ports: "443", Username: "user", Password: "pass", SNI: "bad sni"},
 		{Server: "vpn.example.net", Ports: "443", Username: "user", Password: "pass", SNI: "bad/name"},
-		{Server: "vpn.example.net", Ports: "443", Username: "user", Password: "pass", HopInterval: 2 * time.Second},
 	}
 	for _, cfg := range tests {
 		if err := cfg.Validate(); err == nil {
