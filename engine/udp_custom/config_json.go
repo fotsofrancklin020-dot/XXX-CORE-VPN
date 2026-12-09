@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"time"
 )
 
 // profileJSON is the explicit JSON boundary for UDP Custom profiles.
@@ -18,7 +17,6 @@ type profileJSON struct {
 	SNI           string `json:"sni"`
 	AutoSNI       bool   `json:"auto_sni"`
 	AllowInsecure bool   `json:"allow_insecure"`
-	HopIntervalMS int64  `json:"hop_interval_ms"`
 }
 
 // ParseConfigJSON parses and validates a UDP Custom profile without logging or
@@ -38,9 +36,6 @@ func ParseConfigJSON(data []byte) (Config, error) {
 		}
 		return Config{}, fmt.Errorf("invalid UDP Custom profile: %w", err)
 	}
-	if raw.HopIntervalMS < 0 || raw.HopIntervalMS > int64((1<<63-1)/int64(time.Millisecond)) {
-		return Config{}, fmt.Errorf("invalid UDP Custom port hopping interval")
-	}
 
 	cfg := Config{
 		Server:        raw.Server,
@@ -50,7 +45,6 @@ func ParseConfigJSON(data []byte) (Config, error) {
 		SNI:           raw.SNI,
 		AutoSNI:       raw.AutoSNI,
 		AllowInsecure: raw.AllowInsecure,
-		HopInterval:   time.Duration(raw.HopIntervalMS) * time.Millisecond,
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, fmt.Errorf("invalid UDP Custom profile: %w", err)
