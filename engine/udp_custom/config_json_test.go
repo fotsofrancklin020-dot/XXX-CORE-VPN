@@ -13,7 +13,7 @@ func TestParseConfigJSON(t *testing.T) {
 		"password":"sample-secret",
 		"sni":"",
 		"auto_sni":true,
-		"allow_insecure":false,
+		"allow_insecure":false
 	}`
 	cfg, err := ParseConfigJSON([]byte(input))
 	if err != nil {
