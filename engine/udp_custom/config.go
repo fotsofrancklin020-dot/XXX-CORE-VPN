@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-
 // PortRange is one inclusive UDP destination-port interval.
 type PortRange struct {
 	First uint16
@@ -16,9 +15,6 @@ type PortRange struct {
 }
 
 // ParsePortRanges converts a comma-separated port list into inclusive ranges.
-// Examples: "443", "443,8443", "1000-2000,3000".
-// It deliberately preserves ranges instead of expanding them, so "1-65535"
-// remains constant-size and can be passed to a port-hopping transport.
 func ParsePortRanges(value string) ([]PortRange, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -63,20 +59,26 @@ func parsePort(value string) (uint16, error) {
 	return uint16(port), nil
 }
 
-// Config is the normalized HTTP Custom-style UDP Custom profile.
-// It describes connection settings only; it does not implement the Hysteria wire protocol.
+// Config is the normalized UDP Custom profile. HopInterval is retained only
+// for compatibility with early internal test profiles; it is not an HTTP
+// Custom UDP Custom setting.
 type Config struct {
-	Server        string
-	Ports         string
-	Username      string
-	Password      string
-	SNI           string
-	AutoSNI       bool
-	AllowInsecure bool
-	HopInterval   time.Duration
+	Server                  string
+	Ports                   string
+	Username                string
+	Password                string
+	SNI                     string
+	AutoSNI                 bool
+	AllowInsecure           bool
+	HopInterval             time.Duration
+	RXSpeedMbps             int
+	TXSpeedMbps             int
+	ReceiveWindow           int
+	UDPIdleTimeout          time.Duration
+	DisablePathMTUDiscovery bool
 }
 
-// Validate checks host, port-union, credentials and TLS profile fields.
+// Validate checks host, port-union, credentials, TLS and optional transport settings.
 func (c Config) Validate() error {
 	host := strings.TrimSpace(c.Server)
 	if host == "" {
@@ -113,6 +115,18 @@ func (c Config) Validate() error {
 	}
 	if c.HopInterval != 0 && c.HopInterval < 5*time.Second {
 		return fmt.Errorf("port hopping interval must be at least 5 seconds")
+	}
+	if c.RXSpeedMbps != 0 && (c.RXSpeedMbps < 1 || c.RXSpeedMbps > 100000) {
+		return fmt.Errorf("UDP Custom receive speed must be between 1 and 100000 Mbps")
+	}
+	if c.TXSpeedMbps != 0 && (c.TXSpeedMbps < 1 || c.TXSpeedMbps > 100000) {
+		return fmt.Errorf("UDP Custom transmit speed must be between 1 and 100000 Mbps")
+	}
+	if c.ReceiveWindow != 0 && (c.ReceiveWindow < 1 || c.ReceiveWindow > 256) {
+		return fmt.Errorf("UDP Custom receive window must be between 1 and 256")
+	}
+	if c.UDPIdleTimeout != 0 && (c.UDPIdleTimeout < 5*time.Second || c.UDPIdleTimeout > 600*time.Second) {
+		return fmt.Errorf("UDP Custom UDP idle timeout must be between 5 and 600 seconds")
 	}
 	return nil
 }
@@ -156,9 +170,7 @@ func validateServerHost(host string) error {
 	return nil
 }
 
-// ServerAddress returns Hysteria's host:port-union notation.
-// A range/list here is intended for a Hysteria UDP port-hopping transport,
-// not as a conventional single-port net.Dial address.
+// ServerAddress returns host:port-union notation for the UDP port-hopping adapter.
 func (c Config) ServerAddress() (string, error) {
 	if err := c.Validate(); err != nil {
 		return "", err
@@ -181,4 +193,24 @@ func (c Config) EffectiveSNI() string {
 func validatePorts(value string) error {
 	_, err := ParsePortRanges(value)
 	return err
+}
+
+// WithDefaults applies the documented HTTP Custom UDP Custom defaults.
+func (c Config) WithDefaults() Config {
+	if strings.TrimSpace(c.Ports) == "" {
+		c.Ports = "443"
+	}
+	if c.RXSpeedMbps == 0 {
+		c.RXSpeedMbps = 50
+	}
+	if c.TXSpeedMbps == 0 {
+		c.TXSpeedMbps = 10
+	}
+	if c.ReceiveWindow == 0 {
+		c.ReceiveWindow = 2
+	}
+	if c.UDPIdleTimeout == 0 {
+		c.UDPIdleTimeout = 30 * time.Second
+	}
+	return c
 }
