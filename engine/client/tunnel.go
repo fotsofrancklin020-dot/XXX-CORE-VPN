@@ -41,6 +41,7 @@ func (c *Client) RunTunnel(ctx context.Context, device tun.Device) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer device.Close()
+	defer c.Abort() // unblock the QUIC receive pump whenever either side exits
 	errs := make(chan error, 2)
 
 	go func() {
