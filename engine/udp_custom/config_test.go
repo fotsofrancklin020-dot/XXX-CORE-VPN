@@ -67,3 +67,27 @@ func TestServerAddress(t *testing.T) {
 		t.Fatalf("ServerAddress() = %q", got)
 	}
 }
+
+func TestParsePortRanges(t *testing.T) {
+	got, err := ParsePortRanges("1-65535,443,8443-8445")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PortRange{{First: 1, Last: 65535}, {First: 443, Last: 443}, {First: 8443, Last: 8445}}
+	if len(got) != len(want) {
+		t.Fatalf("ParsePortRanges returned %d ranges, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("range[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestParsePortRangesRejectsMalformedInput(t *testing.T) {
+	for _, input := range []string{"", "0", "65536", "9-8", "1-", "-2", "1,,2", "1-2-3", "+80"} {
+		if _, err := ParsePortRanges(input); err == nil {
+			t.Errorf("ParsePortRanges(%q) expected error", input)
+		}
+	}
+}
