@@ -78,6 +78,7 @@ jobs:
           set -euo pipefail
           go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.13
           go install github.com/sagernet/gomobile/cmd/gobind@v0.1.13
+          go get github.com/sagernet/gomobile/bind@v0.1.13
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           gomobile init
           gomobile bind -v -target=android/arm64 -androidapi=24 -o ../app/libs/XXXCoreUDP.aar ./mobile
