@@ -23,6 +23,30 @@ func TestProtectedPacketConnFactoryRequiresProtector(t *testing.T) {
 	}
 }
 
+func TestProtectedPacketConnFactoryProtectsSocket(t *testing.T) {
+	protector := &testSocketProtector{allow: true}
+	conn, err := (ProtectedPacketConnFactory{Protector: protector}).New(&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443})
+	if err != nil {
+		t.Fatalf("New() returned error: %v", err)
+	}
+	if !protector.called {
+		t.Fatal("Android socket protector was not called")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("Close() returned error: %v", err)
+	}
+}
+
+func TestProtectedPacketConnFactoryRejectsUnprotectedSocket(t *testing.T) {
+	protector := &testSocketProtector{allow: false}
+	if _, err := (ProtectedPacketConnFactory{Protector: protector}).New(&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443}); err == nil {
+		t.Fatal("expected Android socket protection failure")
+	}
+	if !protector.called {
+		t.Fatal("Android socket protector was not called")
+	}
+}
+
 func TestNewHysteriaClientRejectsPortHoppingUntilAdapterExists(t *testing.T) {
 	cfg := Config{
 		Server:   "vpn.example.net",
