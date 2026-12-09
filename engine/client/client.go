@@ -101,7 +101,7 @@ func (c *Client) ReceiveIPPacket(ctx context.Context) (v1.Packet, error) {
 	if packet.SessionID != expectedID {
 		return v1.Packet{}, errors.New("session ID mismatch")
 	}
-	c.downloadBytes.Add(uint64(len(packet.Data)))
+	c.downloadBytes.Add(uint64(len(packet.Payload)))
 	return packet, nil
 }
 
