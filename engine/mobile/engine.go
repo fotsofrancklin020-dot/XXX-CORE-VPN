@@ -16,6 +16,11 @@ import (
 	"github.com/fotsofrancklin020-dot/xxx-core-udp/tun"
 )
 
+// SocketProtector is implemented by Android and delegates to VpnService.protect(fd).
+type SocketProtector interface {
+	Protect(fd int) bool
+}
+
 // Engine is the gomobile-facing Android API for the native XXX-CORE UDP engine.
 type Engine struct {
 	mu          sync.Mutex
@@ -34,7 +39,7 @@ func NewEngine() *Engine { return &Engine{} }
 
 // Start takes ownership of tunFD and udpFD on every path. udpFD must already
 // have been protected with Android VpnService.protect(fd).
-func (e *Engine) Start(tunFD, udpFD, mtu int, host string, port int, serverName, token string, allowInsecure bool) error {
+func (e *Engine) Start(tunFD, mtu int, host string, port int, serverName, token string, allowInsecure bool, protector SocketProtector) error {
 	e.mu.Lock()
 	if e.starting || e.running || e.client != nil {
 		e.mu.Unlock()
@@ -56,14 +61,12 @@ func (e *Engine) Start(tunFD, udpFD, mtu int, host string, port int, serverName,
 		e.mu.Unlock()
 	}()
 
-	if tunFD < 0 || udpFD < 0 {
+	if tunFD < 0 || protector == nil {
 		closeFD(tunFD, "xxxcore-tun-invalid")
-		closeFD(udpFD, "xxxcore-udp-invalid")
-		return errors.New("valid TUN and protected UDP descriptors required")
+		return errors.New("valid TUN descriptor and Android socket protector required")
 	}
 	if mtu < 576 || mtu > 65535 {
 		closeFD(tunFD, "xxxcore-tun-invalid")
-		closeFD(udpFD, "xxxcore-udp-invalid")
 		return errors.New("invalid TUN MTU")
 	}
 	host, serverName, token = strings.TrimSpace(host), strings.TrimSpace(serverName), strings.TrimSpace(token)
@@ -87,25 +90,6 @@ func (e *Engine) Start(tunFD, udpFD, mtu int, host string, port int, serverName,
 		if deviceOwned { _ = device.Close() }
 	}()
 
-	udpFile := os.NewFile(uintptr(udpFD), "xxxcore-protected-udp")
-	if udpFile == nil {
-		_ = device.Close()
-		deviceOwned = false
-		closeFD(udpFD, "xxxcore-udp-invalid")
-		return errors.New("unable to wrap protected UDP descriptor")
-	}
-	packetConn, err := net.FilePacketConn(udpFile)
-	_ = udpFile.Close() // FilePacketConn owns a duplicated descriptor.
-	if err != nil {
-		_ = device.Close()
-		deviceOwned = false
-		return fmt.Errorf("wrap protected UDP socket: %w", err)
-	}
-	packetOwned := true
-	defer func() {
-		if packetOwned { _ = packetConn.Close() }
-	}()
-
 	remote, err := net.ResolveUDPAddr("udp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return fmt.Errorf("resolve UDP server: %w", err)
@@ -113,6 +97,24 @@ func (e *Engine) Start(tunFD, udpFD, mtu int, host string, port int, serverName,
 	tlsConfig, err := transport.ClientTLS(serverName)
 	if err != nil { return err }
 	tlsConfig.InsecureSkipVerify = allowInsecure // Explicit user opt-in only.
+
+	// Create the UDP socket in Go, then ask Android to protect its descriptor
+	// before QUIC sends the first packet. This prevents VPN routing recursion.
+	packetConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero})
+	if err != nil { return fmt.Errorf("create UDP socket: %w", err) }
+	packetOwned := true
+	defer func() { if packetOwned { _ = packetConn.Close() } }()
+	rawConn, err := packetConn.SyscallConn()
+	if err != nil { return fmt.Errorf("access UDP socket descriptor: %w", err) }
+	var protectErr error
+	if err := rawConn.Control(func(fd uintptr) {
+		if !protector.Protect(int(fd)) {
+			protectErr = errors.New("VpnService.protect(fd) rejected UDP socket")
+		}
+	}); err != nil {
+		return fmt.Errorf("inspect UDP socket: %w", err)
+	}
+	if protectErr != nil { return protectErr }
 
 	udpClient, err := client.DialWithPacketConn(ctx, packetConn, remote, tlsConfig, transport.DefaultQUICConfig(), token)
 	if err != nil {
