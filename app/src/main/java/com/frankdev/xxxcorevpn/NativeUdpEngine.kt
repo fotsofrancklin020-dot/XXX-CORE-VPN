@@ -24,9 +24,8 @@ import mobile.SocketProtector
  * wire-compatible with arbitrary HTTP Custom / UDP Custom servers.
  */
 class NativeUdpEngine(private val service: VpnService) {
-    private var engine: mobile.Engine? = null
+    @Volatile private var engine: mobile.Engine? = null
 
-    @Synchronized
     fun start(config: JSONObject) {
         check(engine == null) { "XXX-CORE UDP engine already started" }
 
@@ -58,6 +57,7 @@ class NativeUdpEngine(private val service: VpnService) {
 
         val tunFd = tun.detachFd()
         val candidate = Mobile.newEngine()
+        engine = candidate
         try {
             candidate.start(
                 tunFd.toLong(),
@@ -73,8 +73,8 @@ class NativeUdpEngine(private val service: VpnService) {
                     }
                 }
             )
-            engine = candidate
         } catch (error: Throwable) {
+            engine = null
             try {
                 candidate.stop()
             } catch (_: Throwable) {
@@ -86,7 +86,6 @@ class NativeUdpEngine(private val service: VpnService) {
         }
     }
 
-    @Synchronized
     fun stop() {
         val active = engine ?: return
         engine = null
