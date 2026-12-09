@@ -86,7 +86,7 @@ class FrankVpnService : VpnService() {
     private val configExpiryTask = Runnable {
         if (signedConfigExpiresAt > 0L &&
             System.currentTimeMillis() / 1000L >= signedConfigExpiresAt &&
-            instance != null
+            (instance != null || nativeUdpEngine != null)
         ) {
             Log.e(TAG, "Configuration signée expirée : arrêt immédiat du tunnel")
             stopTunnel()
@@ -440,6 +440,7 @@ class FrankVpnService : VpnService() {
             "hysteria", "hysteria2" -> "Hysteria"
             "tuic" -> "TUIC"
             "direct" -> "Direct"
+            "xxx-core-udp" -> "XXX-CORE UDP"
             else -> protocolType.uppercase().ifBlank { "Inconnu" }
         }
         sendBroadcast(Intent(ACTION_VPN_STATE).apply {
