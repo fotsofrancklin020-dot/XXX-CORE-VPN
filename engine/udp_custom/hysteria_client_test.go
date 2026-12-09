@@ -3,6 +3,8 @@ package udpcustom
 import (
 	"net"
 	"strings"
+
+	"github.com/apernet/hysteria/extras/v2/transport/udphop"
 	"testing"
 )
 
