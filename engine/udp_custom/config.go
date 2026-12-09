@@ -59,9 +59,9 @@ func parsePort(value string) (uint16, error) {
 	return uint16(port), nil
 }
 
-// Config is the normalized UDP Custom profile. HopInterval is retained only
-// for compatibility with early internal test profiles; it is not an HTTP
-// Custom UDP Custom setting.
+// Config is the normalized UDP Custom profile. HopInterval and the optional
+// transport-tuning fields are internal compatibility placeholders; they are
+// not claimed to match HTTP Custom settings until the reference profile is decoded.
 type Config struct {
 	Server                  string
 	Ports                   string
@@ -170,7 +170,8 @@ func validateServerHost(host string) error {
 	return nil
 }
 
-// ServerAddress returns host:port-union notation for the UDP port-hopping adapter.
+// ServerAddress returns host:port-union notation. A range/list requires a
+// dedicated hopping transport; it is not a valid single-port dial address.
 func (c Config) ServerAddress() (string, error) {
 	if err := c.Validate(); err != nil {
 		return "", err
@@ -195,22 +196,3 @@ func validatePorts(value string) error {
 	return err
 }
 
-// WithDefaults applies the documented HTTP Custom UDP Custom defaults.
-func (c Config) WithDefaults() Config {
-	if strings.TrimSpace(c.Ports) == "" {
-		c.Ports = "443"
-	}
-	if c.RXSpeedMbps == 0 {
-		c.RXSpeedMbps = 50
-	}
-	if c.TXSpeedMbps == 0 {
-		c.TXSpeedMbps = 10
-	}
-	if c.ReceiveWindow == 0 {
-		c.ReceiveWindow = 2
-	}
-	if c.UDPIdleTimeout == 0 {
-		c.UDPIdleTimeout = 30 * time.Second
-	}
-	return c
-}
