@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/xxx-core-udp-android-integration
+      - feature/xxx-core-android-bridge
     paths:
       - "engine/**"
       - ".github/workflows/xxx-core-udp-engine.yml"
