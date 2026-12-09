@@ -68,6 +68,14 @@ type Config struct {
 	SNI                     string
 	AutoSNI                 bool
 	AllowInsecure           bool
+	Mode                    string
+	RXReceive               int
+	TXTransfer              int
+	RecvWindow              int
+	UDPIdleTimeoutSeconds   int
+	DisableMTUDiscovery     bool
+	TimeoutSeconds          int
+	MaxReconnect            int
 }
 
 // Validate checks host, port-union, credentials, TLS and optional transport settings.
