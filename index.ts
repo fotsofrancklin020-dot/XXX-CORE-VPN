@@ -2749,6 +2749,42 @@ if (
               updated_at: number;
             }>();
 
+          // Expiration automatique : le statut stocké ne doit jamais rester
+          // "active" lorsque la date d'expiration est atteinte.
+          if (
+            subscription &&
+            subscription.status === "active" &&
+            subscription.expires_at <= now
+          ) {
+            await env.DB.batch([
+              env.DB.prepare(
+                `UPDATE client_subscriptions
+                 SET status = 'expired', updated_at = ?
+                 WHERE id = ? AND status = 'active' AND expires_at <= ?`
+              ).bind(now, subscription.id, now),
+              env.DB.prepare(
+                `UPDATE client_auth_sessions
+                 SET revoked = 1
+                 WHERE client_id = ? AND revoked = 0`
+              ).bind(clientId),
+              env.DB.prepare(
+                `UPDATE client_sessions
+                 SET revoked = 1, disconnected_at = ?
+                 WHERE client_id = ? AND revoked = 0`
+              ).bind(now, clientId),
+              env.DB.prepare(
+                `INSERT INTO admin_logs (id, action, details, created_at)
+                 VALUES (?, 'SUBSCRIPTION_EXPIRED', ?, ?)`
+              ).bind(
+                crypto.randomUUID(),
+                `Subscription ${subscription.id} expired automatically for ${client.username}`,
+                now
+              ),
+            ]);
+            subscription.status = "expired";
+            subscription.updated_at = now;
+          }
+
           const lifetimeUsage = await env.DB.prepare(
             `SELECT upload_bytes, download_bytes, updated_at
              FROM client_usage_totals
