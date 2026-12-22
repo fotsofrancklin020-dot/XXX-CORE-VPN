@@ -2254,12 +2254,23 @@ if (
         const now = Math.floor(Date.now() / 1000);
         const result = await env.DB.prepare(
           `SELECT c.id, c.username, c.active, c.created_at,
+             (
+               SELECT CASE
+                 WHEN s.status = 'active' AND s.starts_at > ? THEN 'scheduled'
+                 WHEN s.status = 'active' AND s.expires_at <= ? THEN 'expired'
+                 ELSE s.status
+               END
+               FROM client_subscriptions s
+               WHERE s.client_id = c.id
+               ORDER BY s.created_at DESC
+               LIMIT 1
+             ) AS subscription_status,
              CASE WHEN EXISTS (
                SELECT 1 FROM client_subscriptions s
                WHERE s.client_id = c.id AND s.status = 'active' AND s.starts_at <= ? AND s.expires_at > ?
              ) THEN 'PAID' ELSE 'FREE' END AS access_mode
            FROM clients c ORDER BY c.created_at DESC`
-        ).bind(now, now).all();
+        ).bind(now, now, now, now).all();
 
         return json({
           status: "ok",
