@@ -662,17 +662,18 @@
           <thead>
             <tr>
               <th>Utilisateur</th>
-              <th>Access Mode</th>
-              <th>État</th>
+              <th>Mode d'accès</th>
+              <th>État du compte</th>
+              <th>Abonnement</th>
               <th>Présence VPN</th>
               <th>Création</th>
-              <th>Abonnement</th>
+              <th>Gestion</th>
             </tr>
           </thead>
 
           <tbody id="clientsBody">
             <tr>
-              <td colspan="6" class="empty">Chargement…</td>
+              <td colspan="7" class="empty">Chargement…</td>
             </tr>
           </tbody>
         </table>
@@ -890,7 +891,7 @@
     async function loadDashboard() {
       $("dashboardMessage").textContent = "";
       $("clientsBody").innerHTML =
-        '<tr><td colspan="6" class="empty">Chargement…</td></tr>';
+        '<tr><td colspan="7" class="empty">Chargement…</td></tr>';
 
       try {
         const [clientsData, onlineData] = await Promise.all([
@@ -918,7 +919,7 @@
 
         if (!clients.length) {
           $("clientsBody").innerHTML =
-            '<tr><td colspan="6" class="empty">Aucun client enregistré.</td></tr>';
+            '<tr><td colspan="7" class="empty">Aucun client enregistré.</td></tr>';
 
           return;
         }
@@ -929,6 +930,7 @@
             const username = document.createElement("td");
             const accessMode = document.createElement("td");
             const state = document.createElement("td");
+            const subscriptionCell = document.createElement("td");
             const presenceCell = document.createElement("td");
             const created = document.createElement("td");
             const actions = document.createElement("td");
@@ -947,6 +949,23 @@
               : "Désactivé";
 
             state.append(pill);
+
+            const subscriptionLabels = {
+              active: "Actif",
+              expired: "Expiré",
+              suspended: "Suspendu",
+              cancelled: "Annulé",
+              scheduled: "À venir"
+            };
+            const subscriptionStatus = client.subscription_status || "none";
+            const subscriptionBadge = document.createElement("span");
+            subscriptionBadge.className = "status" + (
+              subscriptionStatus === "active" ? "" : " off"
+            );
+            subscriptionBadge.textContent =
+              subscriptionLabels[subscriptionStatus] ||
+              (subscriptionStatus === "none" ? "Aucun" : subscriptionStatus);
+            subscriptionCell.append(subscriptionBadge);
 
             const info = byId.get(client.id);
 
@@ -997,6 +1016,7 @@
               username,
               accessMode,
               state,
+              subscriptionCell,
               presenceCell,
               created,
               actions
