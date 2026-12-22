@@ -1346,7 +1346,12 @@
             ),
             createInfoCard(
               "Statut",
-              subscription.status
+              ({
+                active: "Actif",
+                expired: "Expiré",
+                suspended: "Suspendu",
+                cancelled: "Annulé"
+              })[subscription.status] || subscription.status
             ),
             createInfoCard(
               "Début",
