@@ -2302,6 +2302,97 @@ if (
   }
 }
 
+    // ADMIN - MANUALLY MANAGED ZIVPN UDP SERVERS
+    if (url.pathname === "/admin/zivpn/servers" && request.method === "GET") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        const result = await env.DB.prepare("SELECT id, provider, host, udp_port, expires_at, status, created_at, updated_at FROM zivpn_servers ORDER BY created_at DESC").all<{
+          id: string; provider: string; host: string; udp_port: number; expires_at: number; status: string; created_at: number; updated_at: number;
+        }>();
+        const servers = (result.results || []).map(server => ({ ...server, effective_status: server.status === "active" && server.expires_at <= now ? "expired" : server.status }));
+        return json({ status: "ok", servers, total: servers.length });
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_SERVERS_LIST_ERROR:", error);
+        return json({ error: "Impossible de charger les serveurs UDP." }, 500);
+      }
+    }
+
+    if (url.pathname === "/admin/zivpn/servers" && request.method === "POST") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      if (!env.ZIVPN_SYNC_ENCRYPTION_KEY) return json({ error: "Clé de chiffrement ZIVPN non configurée." }, 503);
+      let body: { provider?: unknown; host?: unknown; udp_port?: unknown; udp_password?: unknown; duration_days?: unknown };
+      try { body = await request.json(); } catch { return json({ error: "JSON invalide." }, 400); }
+      const provider = typeof body.provider === "string" ? body.provider.trim() : "";
+      const host = typeof body.host === "string" ? body.host.trim() : "";
+      const udpPort = Number(body.udp_port);
+      const udpPassword = body.udp_password;
+      const durationDays = Number(body.duration_days);
+      if (!provider || provider.length > 100 || /[\u0000-\u001F\u007F]/.test(provider)) return json({ error: "Nom du fournisseur invalide (1 à 100 caractères)." }, 400);
+      if (!host || host.length > 253 || !/^[a-zA-Z0-9.-]+$/.test(host) || host.startsWith(".") || host.endsWith(".") || host.includes("..")) return json({ error: "Adresse IP ou nom d'hôte invalide." }, 400);
+      if (!Number.isInteger(udpPort) || udpPort < 1 || udpPort > 65535) return json({ error: "Port UDP invalide (1 à 65535)." }, 400);
+      if (typeof udpPassword !== "string" || !udpPassword.trim() || udpPassword.length > 128 || /[\u0000-\u001F\u007F]/.test(udpPassword)) return json({ error: "Mot de passe UDP invalide (1 à 128 caractères)." }, 400);
+      if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 3650) return json({ error: "La durée doit être comprise entre 1 et 3650 jours." }, 400);
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        const id = crypto.randomUUID();
+        const encrypted = await encryptZivpnPassword(udpPassword, env.ZIVPN_SYNC_ENCRYPTION_KEY);
+        const expiresAt = now + durationDays * 86400;
+        await env.DB.batch([
+          env.DB.prepare("INSERT INTO zivpn_servers (id, provider, host, udp_port, udp_password_ciphertext, expires_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)").bind(id, provider, host, udpPort, encrypted, expiresAt, now, now),
+          env.DB.prepare("INSERT INTO admin_logs (id, action, details, created_at) VALUES (?, ?, ?, ?)").bind(crypto.randomUUID(), "ZIVPN_SERVER_CREATED", "UDP server created: provider=" + provider + "; host=" + host + "; port=" + udpPort, now),
+        ]);
+        return json({ status: "created", server: { id, provider, host, udp_port: udpPort, expires_at: expiresAt, status: "active" }, message: "Serveur UDP enregistré. Le mot de passe est chiffré dans D1." }, 201);
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_SERVER_CREATE_ERROR:", error);
+        return json({ error: "Création du serveur UDP impossible." }, 500);
+      }
+    }
+
+    const zivpnServerMatch = url.pathname.match(/^\/admin\/zivpn\/servers\/([0-9a-f-]{36})$/i);
+    if (zivpnServerMatch && request.method === "PATCH") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      let body: { status?: unknown; duration_days?: unknown };
+      try { body = await request.json(); } catch { return json({ error: "JSON invalide." }, 400); }
+      const id = zivpnServerMatch[1];
+      try {
+        const server = await env.DB.prepare("SELECT id, host, expires_at FROM zivpn_servers WHERE id = ? LIMIT 1").bind(id).first<{ id: string; host: string; expires_at: number }>();
+        if (!server) return json({ error: "Serveur UDP introuvable." }, 404);
+        const now = Math.floor(Date.now() / 1000);
+        if (body.status !== undefined) {
+          if (body.status !== "active" && body.status !== "suspended" && body.status !== "disabled") return json({ error: "Statut invalide." }, 400);
+          await env.DB.prepare("UPDATE zivpn_servers SET status = ?, updated_at = ? WHERE id = ?").bind(body.status, now, id).run();
+          await logAdminAction(env, "ZIVPN_SERVER_STATUS_CHANGED", "UDP server " + server.host + ": status=" + body.status);
+          return json({ status: "updated", server_status: body.status });
+        }
+        const durationDays = Number(body.duration_days);
+        if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 3650) return json({ error: "La durée doit être comprise entre 1 et 3650 jours." }, 400);
+        const expiresAt = Math.max(now, server.expires_at) + durationDays * 86400;
+        await env.DB.prepare("UPDATE zivpn_servers SET expires_at = ?, status = 'active', updated_at = ? WHERE id = ?").bind(expiresAt, now, id).run();
+        await logAdminAction(env, "ZIVPN_SERVER_RENEWED", "UDP server " + server.host + " renewed for " + durationDays + " days");
+        return json({ status: "renewed", expires_at: expiresAt });
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_SERVER_UPDATE_ERROR:", error);
+        return json({ error: "Mise à jour du serveur UDP impossible." }, 500);
+      }
+    }
+    if (zivpnServerMatch && request.method === "DELETE") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      const id = zivpnServerMatch[1];
+      try {
+        const result = await env.DB.prepare("UPDATE zivpn_servers SET status = 'disabled', updated_at = ? WHERE id = ?").bind(Math.floor(Date.now() / 1000), id).run();
+        if (!result.meta.changes) return json({ error: "Serveur UDP introuvable." }, 404);
+        await logAdminAction(env, "ZIVPN_SERVER_DISABLED", "UDP server disabled: " + id);
+        return json({ status: "disabled", message: "Serveur désactivé. Historique conservé." });
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_SERVER_DISABLE_ERROR:", error);
+        return json({ error: "Désactivation du serveur UDP impossible." }, 500);
+      }
+    }
     // ADMIN ZIVPN UDP ACCOUNT MANAGEMENT
     if (
       request.method === "GET" &&
