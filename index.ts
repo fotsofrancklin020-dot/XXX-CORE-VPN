@@ -330,7 +330,7 @@ async function decryptZivpnPassword(
     encrypted
   );
   const password = new TextDecoder("utf-8", { fatal: true }).decode(clear);
-  if (!password || password.length > 128 || /[\\u0000-\\u001F\\u007F]/.test(password)) {
+  if (!password || password.length > 128 || /[\u0000-\u001F\u007F]/.test(password)) {
     throw new Error("Invalid decrypted ZIVPN password");
   }
   return password;
