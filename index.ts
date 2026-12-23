@@ -2462,17 +2462,19 @@ if (
     if (zivpnAccountMatch && request.method === "DELETE") {
       const authError = await requireAdmin(request, env);
       if (authError) return authError;
+      const accountId = zivpnAccountMatch[1];
+      const now = Math.floor(Date.now() / 1000);
       try {
         const result = await env.DB.prepare(
-          "DELETE FROM zivpn_accounts WHERE id = ?"
-        ).bind(zivpnAccountMatch[1]).run();
+          "UPDATE zivpn_accounts SET status = 'disabled', updated_at = ? WHERE id = ?"
+        ).bind(now, accountId).run();
         if (!result.meta.changes) return json({ error: "Compte ZIVPN introuvable." }, 404);
-        await logAdminAction(env, "ZIVPN_ACCOUNT_DELETED",
-          `ZIVPN account deleted: ${zivpnAccountMatch[1]}`);
-        return json({ status: "deleted" });
+        await logAdminAction(env, "ZIVPN_ACCOUNT_DISABLED",
+          `ZIVPN account disabled: ${accountId}`);
+        return json({ status: "disabled", message: "Compte désactivé et historique conservé." });
       } catch (error) {
-        console.error("ADMIN_ZIVPN_DELETE_ERROR:", error);
-        return json({ error: "Suppression du compte ZIVPN impossible." }, 500);
+        console.error("ADMIN_ZIVPN_DISABLE_ERROR:", error);
+        return json({ error: "Désactivation du compte ZIVPN impossible." }, 500);
       }
     }
 
