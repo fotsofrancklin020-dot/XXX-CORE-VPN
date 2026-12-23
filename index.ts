@@ -2,6 +2,8 @@
 interface Env {
   DB: D1Database;
   XXXCORE_ADMIN_SECRET: string;
+  ZIVPN_SYNC_TOKEN?: string;
+  ZIVPN_SYNC_ENCRYPTION_KEY?: string;
   ASSETS: Fetcher;
 }
 
@@ -287,6 +289,53 @@ async function requireAdmin(
 
 
 
+/**
+ * ZIVPN sync credentials are stored as AES-256-GCM ciphertext.
+ * Format: v1.<base64-iv-12-bytes>.<base64-ciphertext-and-tag>.
+ * The 32-byte encryption key is a Worker secret, never stored in D1 or Git.
+ */
+function decodeBase64(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function decryptZivpnPassword(
+  ciphertext: string,
+  encodedKey: string
+): Promise<string> {
+  const parts = ciphertext.split(".");
+  if (parts.length !== 3 || parts[0] !== "v1") {
+    throw new Error("Unsupported ZIVPN ciphertext format");
+  }
+
+  const keyBytes = decodeBase64(encodedKey);
+  const iv = decodeBase64(parts[1]);
+  const encrypted = decodeBase64(parts[2]);
+  if (keyBytes.length !== 32 || iv.length !== 12 || encrypted.length < 17) {
+    throw new Error("Invalid ZIVPN encryption parameters");
+  }
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    keyBytes,
+    { name: "AES-GCM" },
+    false,
+    ["decrypt"]
+  );
+  const clear = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv, tagLength: 128 },
+    key,
+    encrypted
+  );
+  const password = new TextDecoder("utf-8", { fatal: true }).decode(clear);
+  if (!password || password.length > 128 || /[\\u0000-\\u001F\\u007F]/.test(password)) {
+    throw new Error("Invalid decrypted ZIVPN password");
+  }
+  return password;
+}
+
 type ChatIdentity = { id: string; username: string; status: string };
 
 async function authenticateChatUser(request: Request, env: Env): Promise<ChatIdentity | null> {
@@ -345,6 +394,72 @@ export default {
       }
     }
  
+    // ZIVPN - PRIVATE D1-TO-ENGINE SYNCHRONIZATION API
+    if (request.method === "GET" && url.pathname === "/internal/zivpn/sync") {
+      const configuredToken = env.ZIVPN_SYNC_TOKEN;
+      const authorization = request.headers.get("Authorization") || "";
+      const suppliedToken = authorization.startsWith("Bearer ")
+        ? authorization.slice(7).trim()
+        : "";
+
+      if (!configuredToken) {
+        return json({ error: "ZIVPN sync is not configured" }, 503);
+      }
+      if (!suppliedToken || !constantTimeEqual(suppliedToken, configuredToken)) {
+        return json({ error: "Unauthorized" }, 401);
+      }
+      if (!env.ZIVPN_SYNC_ENCRYPTION_KEY) {
+        return json({ error: "ZIVPN credential decryption is not configured" }, 503);
+      }
+
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        const rows = await env.DB.prepare(
+          `SELECT username, password_ciphertext, expires_at,
+                  quota_bytes, upload_bytes, download_bytes
+           FROM zivpn_accounts
+           WHERE status = 'active' AND expires_at > ?
+           ORDER BY username COLLATE NOCASE`
+        ).bind(now).all<{
+          username: string;
+          password_ciphertext: string | null;
+          expires_at: number;
+          quota_bytes: number;
+          upload_bytes: number;
+          download_bytes: number;
+        }>();
+
+        const accounts = rows.results || [];
+        if (accounts.some(account => !account.password_ciphertext)) {
+          return json({
+            error: "One or more active ZIVPN accounts have no encrypted engine password",
+          }, 503);
+        }
+
+        const credentials = await Promise.all(accounts.map(async account => ({
+          username: account.username,
+          password: await decryptZivpnPassword(
+            account.password_ciphertext!,
+            env.ZIVPN_SYNC_ENCRYPTION_KEY!
+          ),
+          expires_at: account.expires_at,
+          quota_bytes: account.quota_bytes,
+          upload_bytes: account.upload_bytes,
+          download_bytes: account.download_bytes,
+        })));
+
+        return json({
+          status: "ok",
+          generated_at: now,
+          count: credentials.length,
+          accounts: credentials,
+        });
+      } catch (error) {
+        console.error("ZIVPN_SYNC_ERROR:", error);
+        return json({ error: "ZIVPN synchronization temporarily unavailable" }, 503);
+      }
+    }
+
     // XXX-CORE CHAT - INDEPENDENT USER ACCOUNTS
     if (request.method === "POST" && url.pathname === "/chat/register") {
       let body: { username?: unknown; password?: unknown };
