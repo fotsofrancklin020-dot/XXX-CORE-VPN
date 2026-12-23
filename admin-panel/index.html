@@ -1700,7 +1700,7 @@
           const deleteButton = document.createElement("button");
           deleteButton.className = "danger";
           deleteButton.type = "button";
-          deleteButton.textContent = "Supprimer";
+          deleteButton.textContent = "Désactiver";
           deleteButton.addEventListener("click", () => deleteZivpnAccount(account));
           actionWrap.append(statusButton, renewButton, deleteButton);
           actions.append(actionWrap);
@@ -1749,10 +1749,10 @@
     }
 
     async function deleteZivpnAccount(account) {
-      if (!confirm("Supprimer définitivement le compte UDP " + account.username + " ?")) return;
+      if (!confirm("Désactiver le compte UDP " + account.username + " ? Son historique sera conservé.")) return;
       try {
         await api("/admin/zivpn/accounts/" + encodeURIComponent(account.id), { method: "DELETE" });
-        $("zivpnMessage").textContent = "Compte ZIVPN supprimé.";
+        $("zivpnMessage").textContent = "Compte ZIVPN désactivé. Historique conservé.";
         $("zivpnMessage").classList.add("success");
         await loadZivpnAccounts();
       } catch (error) {
