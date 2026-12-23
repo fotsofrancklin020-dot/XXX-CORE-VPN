@@ -1,5 +1,5 @@
 -- CLOUDFLARE-X-UI / ZIVPN
--- Migration 0005: stockage independant des comptes ZIVPN.
+-- Migration 0006: stockage independant des comptes ZIVPN.
 -- Additive only: aucune cle etrangere vers clients ou abonnements XXX-CORE.
 -- Le moteur UDP n'applique pas encore ces restrictions a cette etape.
 
