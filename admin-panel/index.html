@@ -16,7 +16,7 @@
       --line:#29394f;
       --text:#edf3fb;
       --muted:#9aabc0;
-      --accent:#46d6a3;
+      --accent:#25d6d2;
       --danger:#ff7185;
     }
 
@@ -85,7 +85,7 @@
       border-radius:13px;
       display:grid;
       place-items:center;
-      background:linear-gradient(135deg,#46d6a3,#78aaff);
+      background:linear-gradient(135deg,#25d6d2,#4a8dff);
       color:#07150f;
       font-weight:950;
       font-size:19px;
@@ -99,7 +99,7 @@
       border:1px solid var(--line);
       border-radius:18px;
       padding:22px;
-      box-shadow:0 18px 55px #0003;
+      box-shadow:0 18px 55px #0003,0 0 0 1px #25d6d20a;
     }
 
     .login {
@@ -725,9 +725,6 @@
 
         <div id="dashboardMessage" class="notice" role="alert"></div>
       </section>
-
-    </section>
-
 
       <!-- FREE VPN SESSIONS - INDEPENDENT FROM SUBSCRIPTIONS -->
       <section class="panel" style="margin-top:20px">
@@ -1800,6 +1797,7 @@
       loadDashboard();
       loadRegistrationRequests();
       loadFreeVpnSessions();
+      loadZivpnAccounts();
     });
 
     $("refreshRequestsBtn").addEventListener(
