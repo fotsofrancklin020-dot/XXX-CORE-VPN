@@ -1574,6 +1574,20 @@ class MainActivity : Activity() {
         updateConnectionButton()
 
         // SETTINGS BUTTON
+        val zivpnCatalogButton = Button(this).apply {
+            text = "SERVEURS ZIVPN UDP"
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(android.graphics.Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(0, 125, 145))
+                cornerRadius = 18f
+            }
+            minimumHeight = (50 * resources.displayMetrics.density).toInt()
+            setPadding(12, 8, 12, 8)
+            setOnClickListener { showZivpnCatalogDialog() }
+        }
+
         val settingsButton = Button(this).apply {
             text = "⚙ PARAMÈTRES"
 
@@ -1631,6 +1645,10 @@ class MainActivity : Activity() {
             bottomMargin = (8 * resources.displayMetrics.density).toInt()
         })
         layout.addView(serverToolsRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = (8 * resources.displayMetrics.density).toInt() })
+        layout.addView(zivpnCatalogButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = (8 * resources.displayMetrics.density).toInt() })
@@ -1698,7 +1716,7 @@ class MainActivity : Activity() {
         logsCard.visibility = View.GONE
 
         val homeViews = listOf(
-            status, protocolView, serverCardView, serverToolsRow, deviceInfoView, connectButton,
+            status, protocolView, serverCardView, serverToolsRow, zivpnCatalogButton, deviceInfoView, connectButton,
             trafficTitle, trafficRowOne, trafficRowTwo,
             trafficTotalCard, trafficRateView, settingsButton
         )
@@ -1818,6 +1836,75 @@ class MainActivity : Activity() {
         setContentView(rootLayout)
         refreshDeviceLogHeader()
         refreshServerCard()
+    }
+
+    private fun showZivpnCatalogDialog() {
+        if (!ClientAuthManager.hasStoredToken(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("SERVEURS ZIVPN UDP")
+                .setMessage("Connecte-toi à ton compte XXX-CORE VPN avec un abonnement actif pour consulter le catalogue.")
+                .setPositiveButton("FERMER", null)
+                .show()
+            return
+        }
+
+        val loading = AlertDialog.Builder(this)
+            .setTitle("SERVEURS ZIVPN UDP")
+            .setMessage("Chargement sécurisé du catalogue…")
+            .setNegativeButton("ANNULER", null)
+            .create()
+        loading.show()
+
+        Thread({
+            val result = try {
+                Pair(ClientAuthManager.fetchZivpnServers(applicationContext), null)
+            } catch (error: Exception) {
+                Pair(emptyList<ZivpnServer>(), error.message ?: "Erreur de chargement.")
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (!loading.isShowing) return@runOnUiThread
+                loading.dismiss()
+                val servers = result.first
+                val error = result.second
+                if (error != null) {
+                    AlertDialog.Builder(this)
+                        .setTitle("CATALOGUE INDISPONIBLE")
+                        .setMessage(error)
+                        .setPositiveButton("FERMER", null)
+                        .show()
+                    return@runOnUiThread
+                }
+                if (servers.isEmpty()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("SERVEURS ZIVPN UDP")
+                        .setMessage("Aucun serveur actif et non expiré n'est disponible pour le moment.")
+                        .setPositiveButton("FERMER", null)
+                        .show()
+                    return@runOnUiThread
+                }
+                val formatter = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+                val labels = servers.map { server ->
+                    "${server.provider}\n${server.host}:${server.port}\nExpire le ${formatter.format(Date(server.expiresAt * 1000L))}"
+                }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("SERVEURS ZIVPN UDP · ${servers.size}")
+                    .setItems(labels) { dialog, which ->
+                        val server = servers[which]
+                        AlertDialog.Builder(this)
+                            .setTitle(server.provider)
+                            .setMessage(
+                                "Hôte : ${server.host}\nPort UDP : ${server.port}\n" +
+                                    "Expiration : ${formatter.format(Date(server.expiresAt * 1000L))}\n\n" +
+                                    "Serveur reçu de façon sécurisée. La connexion ZIVPN sera activée après intégration et validation du moteur client compatible."
+                            )
+                            .setPositiveButton("FERMER", null)
+                            .show()
+                    }
+                    .setNegativeButton("FERMER", null)
+                    .show()
+            }
+        }).start()
     }
 
     private fun confirmClientLogout() {
