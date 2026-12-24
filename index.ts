@@ -2770,6 +2770,40 @@ if (
       }
     }
 
+    if (zivpnAccountMatch && request.method === "DELETE" &&
+        url.searchParams.get("permanent") === "true") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      const accountId = zivpnAccountMatch[1];
+      try {
+        const account = await env.DB.prepare(
+          "SELECT id, username FROM zivpn_accounts WHERE id = ? LIMIT 1"
+        ).bind(accountId).first<{ id: string; username: string }>();
+        if (!account) return json({ error: "Compte ZIVPN introuvable." }, 404);
+
+        const now = Math.floor(Date.now() / 1000);
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM zivpn_accounts WHERE id = ?").bind(accountId),
+          env.DB.prepare(
+            "INSERT INTO admin_logs (id, action, details, created_at) VALUES (?, ?, ?, ?)"
+          ).bind(
+            crypto.randomUUID(),
+            "ZIVPN_ACCOUNT_PERMANENTLY_DELETED",
+            `ZIVPN account permanently deleted: ${account.username} (${accountId})`,
+            now
+          ),
+        ]);
+        return json({
+          status: "deleted",
+          username: account.username,
+          message: "Compte ZIVPN supprimé définitivement."
+        });
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_PERMANENT_DELETE_ERROR:", error);
+        return json({ error: "Suppression définitive du compte ZIVPN impossible." }, 500);
+      }
+    }
+
     if (zivpnAccountMatch && request.method === "DELETE") {
       const authError = await requireAdmin(request, env);
       if (authError) return authError;
