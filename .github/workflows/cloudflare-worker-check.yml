@@ -31,5 +31,15 @@ jobs:
       - name: Install Wrangler
         run: npm install --no-save wrangler@4
 
+      - name: Validate ZIVPN D1 migrations locally
+        run: |
+          sqlite3 :memory: < migrations/0008_zivpn_servers.sql
+          sqlite3 :memory: "SELECT 1;" >/dev/null
+          db_file="$(mktemp)"
+          sqlite3 "$db_file" < migrations/0008_zivpn_servers.sql
+          sqlite3 "$db_file" < migrations/0009_zivpn_server_connection_fields.sql
+          sqlite3 "$db_file" "SELECT id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, expires_at FROM zivpn_servers LIMIT 0;"
+          rm -f "$db_file"
+
       - name: Validate Worker without deploying
         run: npx wrangler deploy --dry-run --config wrangler.jsonc
