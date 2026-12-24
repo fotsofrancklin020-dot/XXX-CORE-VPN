@@ -684,9 +684,8 @@
         <form id="zivpnServerCreateForm" class="create">
           <div class="field"><label for="zivpnServerProvider">Fournisseur</label><input id="zivpnServerProvider" required maxlength="100" placeholder="Nom du fournisseur"></div>
           <div class="field"><label for="zivpnServerHost">Adresse IP / hôte</label><input id="zivpnServerHost" required maxlength="253" placeholder="38.250.116.74"></div>
-          <div class="field"><label for="zivpnServerPort">Port(s) UDP</label><input id="zivpnServerPort" type="text" required maxlength="80" placeholder="5667 ou 6000-19999 ou 6000,7000"></div>
+          <div class="field"><label for="zivpnServerPort">Port(s) UDP</label><input id="zivpnServerPort" type="text" required maxlength="80" value="6000-19999" placeholder="6000-19999"></div>
           <div class="field"><label for="zivpnServerPassword">Mot de passe UDP</label><input id="zivpnServerPassword" type="password" required maxlength="128" autocomplete="new-password" placeholder="Mot de passe UDP"></div>
-          <div class="field"><label for="zivpnServerObfs">Obfuscation (facultatif)</label><input id="zivpnServerObfs" type="password" maxlength="128" autocomplete="new-password" placeholder="Valeur fournie par le fournisseur"></div>
           <div class="field"><label for="zivpnServerDuration">Durée (jours)</label><input id="zivpnServerDuration" type="number" min="1" max="3650" step="1" value="30" required></div>
           <button id="zivpnServerCreateBtn" type="submit">Enregistrer le serveur</button>
         </form>
@@ -1887,7 +1886,7 @@
         const result = await api("/admin/zivpn/servers", { method: "POST", body: JSON.stringify({
           provider: $("zivpnServerProvider").value.trim(), host: $("zivpnServerHost").value.trim(),
           udp_port_range: $("zivpnServerPort").value.trim(), udp_password: $("zivpnServerPassword").value,
-          obfs_password: $("zivpnServerObfs").value, duration_days: Number($("zivpnServerDuration").value)
+duration_days: Number($("zivpnServerDuration").value)
         }) });
         $("zivpnServersMessage").classList.add("success");
         $("zivpnServersMessage").textContent = result.message || "Serveur UDP enregistré.";
