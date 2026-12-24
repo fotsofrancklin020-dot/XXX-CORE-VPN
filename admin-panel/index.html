@@ -679,6 +679,7 @@
         <div class="toolbar">
           <div><div class="eyebrow">Serveurs SSH gratuits · Ajout manuel</div><h2>Serveurs ZIVPN UDP</h2></div>
           <button id="refreshZivpnServersBtn" class="secondary" type="button">Actualiser les serveurs</button>
+          <button id="checkZivpnKeyBtn" class="secondary" type="button">Vérifier la clé de chiffrement</button>
         </div>
         <p>Enregistre les paramètres UDP fournis par ton fournisseur SSH. Le mot de passe UDP est chiffré avant son stockage dans D1. Cette liste est distincte des comptes clients ZIVPN.</p>
         <form id="zivpnServerCreateForm" class="create">
@@ -690,6 +691,7 @@
           <button id="zivpnServerCreateBtn" type="submit">Enregistrer le serveur</button>
         </form>
         <div id="zivpnServersMessage" class="notice" role="status"></div>
+        <div id="zivpnKeyStatus" class="notice" role="status" aria-live="polite">État de la clé de chiffrement : non vérifié.</div>
         <div class="tablewrap"><table>
           <thead><tr><th>Fournisseur</th><th>Adresse</th><th>Ports UDP</th><th>État</th><th>Expiration</th><th>Actions</th></tr></thead>
           <tbody id="zivpnServersBody"><tr><td colspan="6" class="empty">Chargement des serveurs UDP…</td></tr></tbody>
@@ -1813,6 +1815,31 @@
         button.disabled = false;
       }
     });
+
+    // DIAGNOSTIC NON-SECRET DE LA CLE ZIVPN
+    async function checkZivpnEncryptionKey() {
+      const button = $("checkZivpnKeyBtn");
+      const status = $("zivpnKeyStatus");
+      button.disabled = true;
+      status.classList.remove("success");
+      status.textContent = "Vérification de la clé en cours…";
+      try {
+        const result = await api("/admin/zivpn/encryption-key-status");
+        const valid = result.status === "valid" && result.aes_256_gcm_importable === true;
+        status.classList.toggle("success", valid);
+        status.textContent = valid
+          ? "Clé valide : Base64 correcte, 32 octets et import AES-256-GCM réussi."
+          : "Clé invalide ou inutilisable : " + (result.reason || "raison non précisée") +
+            " (octets décodés : " + (result.decoded_bytes ?? "inconnu") + ").";
+      } catch (error) {
+        status.classList.remove("success");
+        status.textContent = "Échec du diagnostic : " + error.message;
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    $("checkZivpnKeyBtn").addEventListener("click", checkZivpnEncryptionKey);
 
     // GESTION DES SERVEURS ZIVPN UDP (AJOUT MANUEL)
     async function loadZivpnServers() {
