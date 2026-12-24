@@ -2536,7 +2536,7 @@ class MainActivity : Activity() {
                 )
                 putExtra(
                     FrankVpnService.EXTRA_CONFIG_EXPIRES_AT,
-                    signedConfigExpiry
+                    selectedExpiry
                 )
                 putExtra(
                     FrankVpnService.EXTRA_PROFILE_NAME,
