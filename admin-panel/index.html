@@ -684,14 +684,15 @@
         <form id="zivpnServerCreateForm" class="create">
           <div class="field"><label for="zivpnServerProvider">Fournisseur</label><input id="zivpnServerProvider" required maxlength="100" placeholder="Nom du fournisseur"></div>
           <div class="field"><label for="zivpnServerHost">Adresse IP / hôte</label><input id="zivpnServerHost" required maxlength="253" placeholder="38.250.116.74"></div>
-          <div class="field"><label for="zivpnServerPort">Port UDP</label><input id="zivpnServerPort" type="number" min="1" max="65535" step="1" required placeholder="5667"></div>
+          <div class="field"><label for="zivpnServerPort">Port(s) UDP</label><input id="zivpnServerPort" type="text" required maxlength="80" placeholder="5667 ou 6000-19999 ou 6000,7000"></div>
           <div class="field"><label for="zivpnServerPassword">Mot de passe UDP</label><input id="zivpnServerPassword" type="password" required maxlength="128" autocomplete="new-password" placeholder="Mot de passe UDP"></div>
+          <div class="field"><label for="zivpnServerObfs">Obfuscation (facultatif)</label><input id="zivpnServerObfs" type="password" maxlength="128" autocomplete="new-password" placeholder="Valeur fournie par le fournisseur"></div>
           <div class="field"><label for="zivpnServerDuration">Durée (jours)</label><input id="zivpnServerDuration" type="number" min="1" max="3650" step="1" value="30" required></div>
           <button id="zivpnServerCreateBtn" type="submit">Enregistrer le serveur</button>
         </form>
         <div id="zivpnServersMessage" class="notice" role="status"></div>
         <div class="tablewrap"><table>
-          <thead><tr><th>Fournisseur</th><th>Adresse</th><th>Port UDP</th><th>État</th><th>Expiration</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Fournisseur</th><th>Adresse</th><th>Ports UDP</th><th>État</th><th>Expiration</th><th>Actions</th></tr></thead>
           <tbody id="zivpnServersBody"><tr><td colspan="6" class="empty">Chargement des serveurs UDP…</td></tr></tbody>
         </table></div>
       </section>
@@ -1828,7 +1829,7 @@
         for (const server of result.servers) {
           const row = document.createElement("tr");
           zivpnInfoCell(row, server.provider); zivpnInfoCell(row, server.host);
-          zivpnInfoCell(row, String(server.udp_port));
+          zivpnInfoCell(row, String(server.udp_port_range || server.udp_port));
           const status = zivpnInfoCell(row, server.effective_status);
           status.className = "status" + (server.effective_status === "active" ? "" : " off");
           zivpnInfoCell(row, formatDate(server.expires_at));
@@ -1885,8 +1886,8 @@
       try {
         const result = await api("/admin/zivpn/servers", { method: "POST", body: JSON.stringify({
           provider: $("zivpnServerProvider").value.trim(), host: $("zivpnServerHost").value.trim(),
-          udp_port: Number($("zivpnServerPort").value), udp_password: $("zivpnServerPassword").value,
-          duration_days: Number($("zivpnServerDuration").value)
+          udp_port_range: $("zivpnServerPort").value.trim(), udp_password: $("zivpnServerPassword").value,
+          obfs_password: $("zivpnServerObfs").value, duration_days: Number($("zivpnServerDuration").value)
         }) });
         $("zivpnServersMessage").classList.add("success");
         $("zivpnServersMessage").textContent = result.message || "Serveur UDP enregistré.";
