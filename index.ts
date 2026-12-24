@@ -2,6 +2,8 @@
 interface Env {
   DB: D1Database;
   XXXCORE_ADMIN_SECRET: string;
+  ZIVPN_SYNC_TOKEN?: string;
+  ZIVPN_SYNC_ENCRYPTION_KEY?: string;
   ASSETS: Fetcher;
 }
 
@@ -287,6 +289,73 @@ async function requireAdmin(
 
 
 
+/**
+ * ZIVPN sync credentials are stored as AES-256-GCM ciphertext.
+ * Format: v1.<base64-iv-12-bytes>.<base64-ciphertext-and-tag>.
+ * The 32-byte encryption key is a Worker secret, never stored in D1 or Git.
+ */
+function decodeBase64(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function encryptZivpnPassword(
+  password: string,
+  encodedKey: string
+): Promise<string> {
+  const keyBytes = decodeBase64(encodedKey);
+  if (keyBytes.length !== 32) throw new Error("Invalid ZIVPN AES-256 key");
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await crypto.subtle.importKey(
+    "raw", keyBytes, { name: "AES-GCM" }, false, ["encrypt"]
+  );
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, tagLength: 128 },
+    key,
+    new TextEncoder().encode(password)
+  ));
+  const toBase64 = (bytes: Uint8Array) =>
+    btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(""));
+  return `v1.${toBase64(iv)}.${toBase64(encrypted)}`;
+}
+
+async function decryptZivpnPassword(
+  ciphertext: string,
+  encodedKey: string
+): Promise<string> {
+  const parts = ciphertext.split(".");
+  if (parts.length !== 3 || parts[0] !== "v1") {
+    throw new Error("Unsupported ZIVPN ciphertext format");
+  }
+
+  const keyBytes = decodeBase64(encodedKey);
+  const iv = decodeBase64(parts[1]);
+  const encrypted = decodeBase64(parts[2]);
+  if (keyBytes.length !== 32 || iv.length !== 12 || encrypted.length < 17) {
+    throw new Error("Invalid ZIVPN encryption parameters");
+  }
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    keyBytes,
+    { name: "AES-GCM" },
+    false,
+    ["decrypt"]
+  );
+  const clear = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv, tagLength: 128 },
+    key,
+    encrypted
+  );
+  const password = new TextDecoder("utf-8", { fatal: true }).decode(clear);
+  if (!password || password.length > 128 || /[\u0000-\u001F\u007F]/.test(password)) {
+    throw new Error("Invalid decrypted ZIVPN password");
+  }
+  return password;
+}
+
 type ChatIdentity = { id: string; username: string; status: string };
 
 async function authenticateChatUser(request: Request, env: Env): Promise<ChatIdentity | null> {
@@ -345,6 +414,72 @@ export default {
       }
     }
  
+    // ZIVPN - PRIVATE D1-TO-ENGINE SYNCHRONIZATION API
+    if (request.method === "GET" && url.pathname === "/internal/zivpn/sync") {
+      const configuredToken = env.ZIVPN_SYNC_TOKEN;
+      const authorization = request.headers.get("Authorization") || "";
+      const suppliedToken = authorization.startsWith("Bearer ")
+        ? authorization.slice(7).trim()
+        : "";
+
+      if (!configuredToken) {
+        return json({ error: "ZIVPN sync is not configured" }, 503);
+      }
+      if (!suppliedToken || !constantTimeEqual(suppliedToken, configuredToken)) {
+        return json({ error: "Unauthorized" }, 401);
+      }
+      if (!env.ZIVPN_SYNC_ENCRYPTION_KEY) {
+        return json({ error: "ZIVPN credential decryption is not configured" }, 503);
+      }
+
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        const rows = await env.DB.prepare(
+          `SELECT username, password_ciphertext, expires_at,
+                  quota_bytes, upload_bytes, download_bytes
+           FROM zivpn_accounts
+           WHERE status = 'active' AND expires_at > ?
+           ORDER BY username COLLATE NOCASE`
+        ).bind(now).all<{
+          username: string;
+          password_ciphertext: string | null;
+          expires_at: number;
+          quota_bytes: number;
+          upload_bytes: number;
+          download_bytes: number;
+        }>();
+
+        const accounts = rows.results || [];
+        if (accounts.some(account => !account.password_ciphertext)) {
+          return json({
+            error: "One or more active ZIVPN accounts have no encrypted engine password",
+          }, 503);
+        }
+
+        const credentials = await Promise.all(accounts.map(async account => ({
+          username: account.username,
+          password: await decryptZivpnPassword(
+            account.password_ciphertext!,
+            env.ZIVPN_SYNC_ENCRYPTION_KEY!
+          ),
+          expires_at: account.expires_at,
+          quota_bytes: account.quota_bytes,
+          upload_bytes: account.upload_bytes,
+          download_bytes: account.download_bytes,
+        })));
+
+        return json({
+          status: "ok",
+          generated_at: now,
+          count: credentials.length,
+          accounts: credentials,
+        });
+      } catch (error) {
+        console.error("ZIVPN_SYNC_ERROR:", error);
+        return json({ error: "ZIVPN synchronization temporarily unavailable" }, 503);
+      }
+    }
+
     // XXX-CORE CHAT - INDEPENDENT USER ACCOUNTS
     if (request.method === "POST" && url.pathname === "/chat/register") {
       let body: { username?: unknown; password?: unknown };
@@ -1134,6 +1269,106 @@ if (
         }, 500);
       }
     }
+    // AUTHENTICATED ZIVPN SERVER CATALOG FOR ANDROID CLIENTS
+    if (
+      request.method === "POST" &&
+      url.pathname === "/client/zivpn/servers"
+    ) {
+      const authorization = request.headers.get("Authorization");
+      if (!authorization?.startsWith("Bearer ")) {
+        return json({ error: "Authentication required" }, 401);
+      }
+      const token = authorization.slice(7).trim();
+      if (!/^[a-f0-9]{64}$/.test(token)) {
+        return json({ error: "Invalid authentication token" }, 401);
+      }
+      if (!env.ZIVPN_SYNC_ENCRYPTION_KEY) {
+        return json({ error: "ZIVPN credential service is not configured" }, 503);
+      }
+
+      try {
+        const tokenHash = await sha256(token);
+        const now = Math.floor(Date.now() / 1000);
+        const session = await env.DB.prepare(
+          `SELECT s.id AS session_id, s.client_id, s.expires_at, s.revoked,
+                  c.username, c.active
+           FROM client_auth_sessions s
+           INNER JOIN clients c ON c.id = s.client_id
+           WHERE s.token_hash = ? LIMIT 1`
+        ).bind(tokenHash).first<{
+          session_id: string;
+          client_id: string;
+          expires_at: number;
+          revoked: number;
+          username: string;
+          active: number;
+        }>();
+
+        if (!session || session.revoked !== 0 || session.expires_at <= now) {
+          return json({ error: "Session expired or invalid" }, 401);
+        }
+        if (session.active !== 1) {
+          await env.DB.prepare(
+            "UPDATE client_auth_sessions SET revoked = 1 WHERE id = ?"
+          ).bind(session.session_id).run();
+          return json({ error: "Client account is disabled" }, 403);
+        }
+
+        const subscription = await env.DB.prepare(
+          `SELECT id FROM client_subscriptions
+           WHERE client_id = ? AND status = 'active'
+             AND starts_at <= ? AND expires_at > ?
+           ORDER BY created_at DESC LIMIT 1`
+        ).bind(session.client_id, now, now).first<{ id: string }>();
+
+        if (!subscription) {
+          await env.DB.prepare(
+            "UPDATE client_auth_sessions SET revoked = 1 WHERE id = ?"
+          ).bind(session.session_id).run();
+          return json({ error: "Subscription unavailable" }, 403);
+        }
+
+        const rows = await env.DB.prepare(
+          "SELECT id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, expires_at FROM zivpn_servers WHERE status = 'active' AND expires_at > ? ORDER BY provider COLLATE NOCASE, host COLLATE NOCASE"
+        ).bind(now).all<{
+          id: string;
+          provider: string;
+          host: string;
+          udp_port: number;
+          udp_port_range: string | null;
+          udp_password_ciphertext: string;
+          expires_at: number;
+        }>();
+
+        const servers = await Promise.all((rows.results || []).map(async server => ({
+          id: server.id,
+          provider: server.provider,
+          host: server.host,
+          port: server.udp_port,
+          port_range: server.udp_port_range || String(server.udp_port),
+          password: await decryptZivpnPassword(
+            server.udp_password_ciphertext,
+            env.ZIVPN_SYNC_ENCRYPTION_KEY!
+          ),
+          expires_at: server.expires_at,
+        })));
+
+        await env.DB.prepare(
+          "UPDATE client_auth_sessions SET last_seen_at = ? WHERE id = ? AND revoked = 0"
+        ).bind(now, session.session_id).run();
+
+        return json({
+          status: "ok",
+          generated_at: now,
+          count: servers.length,
+          servers,
+        });
+      } catch (error) {
+        console.error("CLIENT_ZIVPN_SERVERS_ERROR:", error);
+        return json({ error: "Unable to load ZIVPN servers" }, 503);
+      }
+    }
+
     // CLIENT LOGOUT - ANDROID
     if (
       request.method === "POST" &&
@@ -2166,6 +2401,427 @@ if (
     return json({ error: "Échec du refus" }, 500);
   }
 }
+
+    // ADMIN - NON-SECRET ZIVPN ENCRYPTION KEY DIAGNOSTIC
+    if (url.pathname === "/admin/zivpn/encryption-key-status" && request.method === "GET") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+
+      const encodedKey = env.ZIVPN_SYNC_ENCRYPTION_KEY;
+      if (!encodedKey) {
+        return json({
+          status: "invalid",
+          configured: false,
+          base64_valid: false,
+          decoded_bytes: 0,
+          aes_256_gcm_importable: false,
+          reason: "secret_missing",
+        });
+      }
+
+      // Accept canonical standard Base64 only; never return or log the secret.
+      const canonicalBase64 =
+        /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+      if (!canonicalBase64.test(encodedKey)) {
+        return json({
+          status: "invalid",
+          configured: true,
+          base64_valid: false,
+          decoded_bytes: null,
+          aes_256_gcm_importable: false,
+          reason: "invalid_base64_format",
+        });
+      }
+
+      let keyBytes: Uint8Array;
+      try {
+        keyBytes = decodeBase64(encodedKey);
+        const canonical = btoa(Array.from(keyBytes, byte => String.fromCharCode(byte)).join(""));
+        if (canonical !== encodedKey) {
+          return json({
+            status: "invalid",
+            configured: true,
+            base64_valid: false,
+            decoded_bytes: keyBytes.length,
+            aes_256_gcm_importable: false,
+            reason: "non_canonical_base64",
+          });
+        }
+      } catch {
+        return json({
+          status: "invalid",
+          configured: true,
+          base64_valid: false,
+          decoded_bytes: null,
+          aes_256_gcm_importable: false,
+          reason: "base64_decode_failed",
+        });
+      }
+
+      if (keyBytes.length !== 32) {
+        return json({
+          status: "invalid",
+          configured: true,
+          base64_valid: true,
+          decoded_bytes: keyBytes.length,
+          aes_256_gcm_importable: false,
+          reason: "wrong_key_length",
+        });
+      }
+
+      try {
+        await crypto.subtle.importKey(
+          "raw",
+          keyBytes,
+          { name: "AES-GCM" },
+          false,
+          ["encrypt", "decrypt"]
+        );
+        return json({
+          status: "valid",
+          configured: true,
+          base64_valid: true,
+          decoded_bytes: 32,
+          aes_256_gcm_importable: true,
+          reason: null,
+        });
+      } catch {
+        return json({
+          status: "invalid",
+          configured: true,
+          base64_valid: true,
+          decoded_bytes: 32,
+          aes_256_gcm_importable: false,
+          reason: "aes_gcm_import_failed",
+        });
+      }
+    }
+
+    // ADMIN - MANUALLY MANAGED ZIVPN UDP SERVERS
+    if (url.pathname === "/admin/zivpn/servers" && request.method === "GET") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        const result = await env.DB.prepare("SELECT id, provider, host, udp_port, udp_port_range, expires_at, status, created_at, updated_at FROM zivpn_servers ORDER BY created_at DESC").all<{
+          id: string; provider: string; host: string; udp_port: number; udp_port_range: string | null; expires_at: number; status: string; created_at: number; updated_at: number;
+        }>();
+        const servers = (result.results || []).map(server => ({ ...server, effective_status: server.status === "active" && server.expires_at <= now ? "expired" : server.status }));
+        return json({ status: "ok", servers, total: servers.length });
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_SERVERS_LIST_ERROR:", error);
+        return json({ error: "Impossible de charger les serveurs UDP." }, 500);
+      }
+    }
+
+    if (url.pathname === "/admin/zivpn/servers" && request.method === "POST") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      if (!env.ZIVPN_SYNC_ENCRYPTION_KEY) return json({ error: "Clé de chiffrement ZIVPN non configurée." }, 503);
+
+      let body: { provider?: unknown; host?: unknown; udp_port?: unknown; udp_port_range?: unknown; udp_password?: unknown; duration_days?: unknown };
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "JSON invalide." }, 400);
+      }
+
+      const provider = typeof body.provider === "string" ? body.provider.trim() : "";
+      const host = typeof body.host === "string" ? body.host.trim() : "";
+      const rawPortRange = typeof body.udp_port_range === "string" ? body.udp_port_range.trim() : "";
+      const udpPortRange = rawPortRange || String(body.udp_port ?? "");
+      const udpPort = Number(udpPortRange.split(/[,-]/, 1)[0]);
+      const udpPassword = body.udp_password;
+      const durationDays = Number(body.duration_days);
+      const validPortRange = udpPortRange.length > 0 && udpPortRange.split(",").every(token => {
+        const parts = token.trim().split("-");
+        if (parts.length > 2 || parts.some(part => !/^\d{1,5}$/.test(part))) return false;
+        const first = Number(parts[0]);
+        const last = Number(parts[1] ?? parts[0]);
+        return first >= 1 && first <= 65535 && last >= first && last <= 65535;
+      });
+
+      if (!provider || provider.length > 100 || /[\u0000-\u001F\u007F]/.test(provider)) return json({ error: "Nom du fournisseur invalide (1 à 100 caractères)." }, 400);
+      if (!host || host.length > 253 || !/^[a-zA-Z0-9.-]+$/.test(host) || host.startsWith(".") || host.endsWith(".") || host.includes("..")) return json({ error: "Adresse IP ou nom d'hôte invalide." }, 400);
+      if (!validPortRange || !Number.isInteger(udpPort) || udpPort < 1 || udpPort > 65535) return json({ error: "Port UDP ou plage invalide (ex. 5667 ou 6000-19999)." }, 400);
+      if (typeof udpPassword !== "string" || !udpPassword.trim() || udpPassword.length > 128 || /[\u0000-\u001F\u007F]/.test(udpPassword)) return json({ error: "Mot de passe UDP invalide (1 à 128 caractères)." }, 400);
+      if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 3650) return json({ error: "La durée doit être comprise entre 1 et 3650 jours." }, 400);
+
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        const id = crypto.randomUUID();
+        const encrypted = await encryptZivpnPassword(udpPassword, env.ZIVPN_SYNC_ENCRYPTION_KEY);
+        const expiresAt = now + durationDays * 86400;
+
+        await env.DB.batch([
+          env.DB.prepare("INSERT INTO zivpn_servers (id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, expires_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)")
+            .bind(id, provider, host, udpPort, udpPortRange, encrypted, expiresAt, now, now),
+          env.DB.prepare("INSERT INTO admin_logs (id, action, details, created_at) VALUES (?, ?, ?, ?)")
+            .bind(crypto.randomUUID(), "ZIVPN_SERVER_CREATED", "UDP server created: provider=" + provider + "; host=" + host + "; ports=" + udpPortRange, now),
+        ]);
+
+        return json({
+          status: "created",
+          server: { id, provider, host, udp_port: udpPort, udp_port_range: udpPortRange, expires_at: expiresAt, status: "active" },
+          message: "Serveur UDP enregistré. Le mot de passe est chiffré dans D1.",
+        }, 201);
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_SERVER_CREATE_ERROR:", error);
+        return json({ error: "Création du serveur UDP impossible." }, 500);
+      }
+    }
+
+    const zivpnServerMatch = url.pathname.match(/^\/admin\/zivpn\/servers\/([0-9a-f-]{36})$/i);
+    if (zivpnServerMatch && request.method === "PATCH") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      let body: { status?: unknown; duration_days?: unknown };
+      try { body = await request.json(); } catch { return json({ error: "JSON invalide." }, 400); }
+      const id = zivpnServerMatch[1];
+      try {
+        const server = await env.DB.prepare("SELECT id, host, expires_at FROM zivpn_servers WHERE id = ? LIMIT 1").bind(id).first<{ id: string; host: string; expires_at: number }>();
+        if (!server) return json({ error: "Serveur UDP introuvable." }, 404);
+        const now = Math.floor(Date.now() / 1000);
+        if (body.status !== undefined) {
+          if (body.status !== "active" && body.status !== "suspended" && body.status !== "disabled") return json({ error: "Statut invalide." }, 400);
+          await env.DB.prepare("UPDATE zivpn_servers SET status = ?, updated_at = ? WHERE id = ?").bind(body.status, now, id).run();
+          await logAdminAction(env, "ZIVPN_SERVER_STATUS_CHANGED", "UDP server " + server.host + ": status=" + body.status);
+          return json({ status: "updated", server_status: body.status });
+        }
+        const durationDays = Number(body.duration_days);
+        if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 3650) return json({ error: "La durée doit être comprise entre 1 et 3650 jours." }, 400);
+        const expiresAt = Math.max(now, server.expires_at) + durationDays * 86400;
+        await env.DB.prepare("UPDATE zivpn_servers SET expires_at = ?, status = 'active', updated_at = ? WHERE id = ?").bind(expiresAt, now, id).run();
+        await logAdminAction(env, "ZIVPN_SERVER_RENEWED", "UDP server " + server.host + " renewed for " + durationDays + " days");
+        return json({ status: "renewed", expires_at: expiresAt });
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_SERVER_UPDATE_ERROR:", error);
+        return json({ error: "Mise à jour du serveur UDP impossible." }, 500);
+      }
+    }
+    if (zivpnServerMatch && request.method === "DELETE") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      const id = zivpnServerMatch[1];
+      try {
+        const result = await env.DB.prepare("UPDATE zivpn_servers SET status = 'disabled', updated_at = ? WHERE id = ?").bind(Math.floor(Date.now() / 1000), id).run();
+        if (!result.meta.changes) return json({ error: "Serveur UDP introuvable." }, 404);
+        await logAdminAction(env, "ZIVPN_SERVER_DISABLED", "UDP server disabled: " + id);
+        return json({ status: "disabled", message: "Serveur désactivé. Historique conservé." });
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_SERVER_DISABLE_ERROR:", error);
+        return json({ error: "Désactivation du serveur UDP impossible." }, 500);
+      }
+    }
+    // ADMIN ZIVPN UDP ACCOUNT MANAGEMENT
+    if (
+      request.method === "GET" &&
+      url.pathname === "/admin/zivpn/accounts"
+    ) {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        const result = await env.DB.prepare(
+          `SELECT id, username, expires_at, quota_bytes, upload_bytes,
+                  download_bytes, status, created_at, updated_at
+           FROM zivpn_accounts
+           ORDER BY created_at DESC`
+        ).all<{
+          id: string; username: string; expires_at: number;
+          quota_bytes: number; upload_bytes: number; download_bytes: number;
+          status: string; created_at: number; updated_at: number;
+        }>();
+        const accounts = (result.results || []).map(account => ({
+          ...account,
+          effective_status: account.status === "active" && account.expires_at <= now
+            ? "expired" : account.status,
+        }));
+        return json({ status: "ok", accounts, total: accounts.length });
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_LIST_ERROR:", error);
+        return json({ error: "Impossible de charger les comptes ZIVPN." }, 500);
+      }
+    }
+
+    if (
+      request.method === "POST" &&
+      url.pathname === "/admin/zivpn/accounts"
+    ) {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      if (!env.ZIVPN_SYNC_ENCRYPTION_KEY) {
+        return json({ error: "Clé de chiffrement ZIVPN non configurée." }, 503);
+      }
+      let body: {
+        username?: unknown; password?: unknown;
+        duration_days?: unknown; quota_bytes?: unknown;
+      };
+      try { body = await request.json(); }
+      catch { return json({ error: "JSON invalide." }, 400); }
+
+      const username = typeof body.username === "string"
+        ? body.username.trim().toLowerCase() : "";
+      const password = body.password;
+      const durationDays = Number(body.duration_days);
+      const quotaBytes = Number(body.quota_bytes ?? 0);
+
+      if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
+        return json({ error: "Identifiant invalide (3 à 32 caractères)." }, 400);
+      }
+      if (
+        typeof password !== "string" || password.length < 10 ||
+        password.length > 128 || /[\u0000-\u001F\u007F]/.test(password)
+      ) {
+        return json({ error: "Le mot de passe doit contenir 10 à 128 caractères sans caractère de contrôle." }, 400);
+      }
+      if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 3650) {
+        return json({ error: "La durée doit être comprise entre 1 et 3650 jours." }, 400);
+      }
+      if (!Number.isSafeInteger(quotaBytes) || quotaBytes < 0) {
+        return json({ error: "Quota invalide (0 = illimité)." }, 400);
+      }
+
+      try {
+        const existing = await env.DB.prepare(
+          "SELECT id FROM zivpn_accounts WHERE username = ? COLLATE NOCASE LIMIT 1"
+        ).bind(username).first();
+        if (existing) return json({ error: "Cet identifiant ZIVPN existe déjà." }, 409);
+
+        const now = Math.floor(Date.now() / 1000);
+        const id = crypto.randomUUID();
+        const passwordHash = await hashPassword(password);
+        const passwordCiphertext = await encryptZivpnPassword(
+          password, env.ZIVPN_SYNC_ENCRYPTION_KEY
+        );
+        const expiresAt = now + durationDays * 86400;
+
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO zivpn_accounts
+             (id, username, password_hash, expires_at, quota_bytes,
+              upload_bytes, download_bytes, status, created_at, updated_at,
+              password_ciphertext)
+             VALUES (?, ?, ?, ?, ?, 0, 0, 'active', ?, ?, ?)`
+          ).bind(id, username, passwordHash, expiresAt, quotaBytes, now, now, passwordCiphertext),
+          env.DB.prepare(
+            `INSERT INTO admin_logs (id, action, details, created_at)
+             VALUES (?, ?, ?, ?)`
+          ).bind(crypto.randomUUID(), "ZIVPN_ACCOUNT_CREATED",
+            `ZIVPN account created: ${username}; duration=${durationDays} days; quota=${quotaBytes}`, now),
+        ]);
+        return json({
+          status: "created",
+          account: { id, username, expires_at: expiresAt, quota_bytes: quotaBytes, status: "active" },
+          message: "Compte ZIVPN créé. Il sera chargé au prochain cycle de synchronisation.",
+        }, 201);
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_CREATE_ERROR:", error);
+        return json({ error: "Création du compte ZIVPN impossible." }, 500);
+      }
+    }
+
+    const zivpnAccountMatch = url.pathname.match(
+      /^\/admin\/zivpn\/accounts\/([0-9a-f-]{36})$/i
+    );
+    if (zivpnAccountMatch && request.method === "PATCH") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      let body: { status?: unknown; duration_days?: unknown };
+      try { body = await request.json(); }
+      catch { return json({ error: "JSON invalide." }, 400); }
+
+      const accountId = zivpnAccountMatch[1];
+      try {
+        const account = await env.DB.prepare(
+          "SELECT id, username, expires_at, status FROM zivpn_accounts WHERE id = ? LIMIT 1"
+        ).bind(accountId).first<{
+          id: string; username: string; expires_at: number; status: string;
+        }>();
+        if (!account) return json({ error: "Compte ZIVPN introuvable." }, 404);
+
+        const now = Math.floor(Date.now() / 1000);
+        if (body.status !== undefined) {
+          if (body.status !== "active" && body.status !== "suspended" && body.status !== "disabled") {
+            return json({ error: "Statut invalide." }, 400);
+          }
+          await env.DB.prepare(
+            "UPDATE zivpn_accounts SET status = ?, updated_at = ? WHERE id = ?"
+          ).bind(body.status, now, accountId).run();
+          await logAdminAction(env, "ZIVPN_ACCOUNT_STATUS_CHANGED",
+            `ZIVPN account ${account.username}: status=${body.status}`);
+          return json({ status: "updated", username: account.username, account_status: body.status });
+        }
+
+        const durationDays = Number(body.duration_days);
+        if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 3650) {
+          return json({ error: "La durée de renouvellement doit être comprise entre 1 et 3650 jours." }, 400);
+        }
+        const expiresAt = Math.max(now, account.expires_at) + durationDays * 86400;
+        await env.DB.prepare(
+          "UPDATE zivpn_accounts SET expires_at = ?, status = 'active', updated_at = ? WHERE id = ?"
+        ).bind(expiresAt, now, accountId).run();
+        await logAdminAction(env, "ZIVPN_ACCOUNT_RENEWED",
+          `ZIVPN account ${account.username} renewed for ${durationDays} days`);
+        return json({ status: "renewed", username: account.username, expires_at: expiresAt });
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_UPDATE_ERROR:", error);
+        return json({ error: "Mise à jour du compte ZIVPN impossible." }, 500);
+      }
+    }
+
+    if (zivpnAccountMatch && request.method === "DELETE" &&
+        url.searchParams.get("permanent") === "true") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      const accountId = zivpnAccountMatch[1];
+      try {
+        const account = await env.DB.prepare(
+          "SELECT id, username FROM zivpn_accounts WHERE id = ? LIMIT 1"
+        ).bind(accountId).first<{ id: string; username: string }>();
+        if (!account) return json({ error: "Compte ZIVPN introuvable." }, 404);
+
+        const now = Math.floor(Date.now() / 1000);
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM zivpn_accounts WHERE id = ?").bind(accountId),
+          env.DB.prepare(
+            "INSERT INTO admin_logs (id, action, details, created_at) VALUES (?, ?, ?, ?)"
+          ).bind(
+            crypto.randomUUID(),
+            "ZIVPN_ACCOUNT_PERMANENTLY_DELETED",
+            `ZIVPN account permanently deleted: ${account.username} (${accountId})`,
+            now
+          ),
+        ]);
+        return json({
+          status: "deleted",
+          username: account.username,
+          message: "Compte ZIVPN supprimé définitivement."
+        });
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_PERMANENT_DELETE_ERROR:", error);
+        return json({ error: "Suppression définitive du compte ZIVPN impossible." }, 500);
+      }
+    }
+
+    if (zivpnAccountMatch && request.method === "DELETE") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      const accountId = zivpnAccountMatch[1];
+      const now = Math.floor(Date.now() / 1000);
+      try {
+        const result = await env.DB.prepare(
+          "UPDATE zivpn_accounts SET status = 'disabled', updated_at = ? WHERE id = ?"
+        ).bind(now, accountId).run();
+        if (!result.meta.changes) return json({ error: "Compte ZIVPN introuvable." }, 404);
+        await logAdminAction(env, "ZIVPN_ACCOUNT_DISABLED",
+          `ZIVPN account disabled: ${accountId}`);
+        return json({ status: "disabled", message: "Compte désactivé et historique conservé." });
+      } catch (error) {
+        console.error("ADMIN_ZIVPN_DISABLE_ERROR:", error);
+        return json({ error: "Désactivation du compte ZIVPN impossible." }, 500);
+      }
+    }
 
     // ADMIN CLIENT LIST AND CREATION
     if (

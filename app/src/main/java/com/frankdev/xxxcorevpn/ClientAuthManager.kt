@@ -26,6 +26,16 @@ data class ClientAuthAccount(
     val sessionExpiresAt: Long
 )
 
+data class ZivpnServer(
+    val id: String,
+    val provider: String,
+    val host: String,
+    val port: Int,
+    val portRange: String,
+    val password: String,
+    val expiresAt: Long
+)
+
 class ClientAuthException(
     val httpCode: Int,
     override val message: String
@@ -178,6 +188,37 @@ object ClientAuthManager {
             // A malformed 2xx response is a server/protocol failure, not proof
             // that the credential was revoked. Preserve it for a safe retry.
             throw ClientAuthException(502, "Réponse de session invalide. Réessaie ultérieurement.")
+        }
+    }
+
+    fun fetchZivpnServers(context: Context): List<ZivpnServer> {
+        val token = loadToken(context)
+            ?: throw ClientAuthException(401, "Connecte-toi pour accéder aux serveurs ZIVPN.")
+
+        val response = request("/client/zivpn/servers", JSONObject(), token)
+        require(response.optString("status") == "ok") {
+            "Réponse du catalogue ZIVPN invalide."
+        }
+        val rows = response.optJSONArray("servers")
+            ?: throw IllegalStateException("Catalogue ZIVPN absent.")
+        return (0 until rows.length()).map { index ->
+            val item = rows.getJSONObject(index)
+            val server = ZivpnServer(
+                id = item.getString("id"),
+                provider = item.getString("provider"),
+                host = item.getString("host"),
+                port = item.getInt("port"),
+                portRange = item.optString("port_range", item.getInt("port").toString()),
+                password = item.getString("password"),
+                expiresAt = item.getLong("expires_at")
+            )
+            require(server.id.isNotBlank() && server.provider.isNotBlank() &&
+                server.host.isNotBlank() && server.port in 1..65535 &&
+                server.portRange.isNotBlank() && server.password.isNotBlank() &&
+                server.expiresAt > 0L) {
+                "Entrée serveur ZIVPN invalide."
+            }
+            server
         }
     }
 

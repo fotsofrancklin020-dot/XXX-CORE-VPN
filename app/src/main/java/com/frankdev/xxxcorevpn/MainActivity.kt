@@ -37,6 +37,7 @@ import android.view.animation.LinearInterpolator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import org.json.JSONArray
 import org.json.JSONObject
 
 class MainActivity : Activity() {
@@ -205,8 +206,11 @@ class MainActivity : Activity() {
                 else -> type.uppercase()
             }
             val host = outbound.optString("server", "Serveur inconnu")
-            val port = outbound.optInt("server_port", 0)
-            val name = configName.ifBlank { "$host:$port" }
+            val portLabel = outbound.optInt("server_port", 0).takeIf { it in 1..65535 }?.toString()
+                ?: outbound.optJSONArray("server_ports")?.let { ports ->
+                    (0 until ports.length()).joinToString(",") { ports.optString(it) }
+                }.orEmpty().ifBlank { "port inconnu" }
+            val name = configName.ifBlank { "$host:$portLabel" }
             val flag = prefs.getString("custom_server_flag", "").orEmpty()
             val state = when {
                 !vpnEngineActive && !vpnStartRequested -> "PRÊT À CONNECTER"
@@ -215,7 +219,7 @@ class MainActivity : Activity() {
             }
 
             serverCardView.text =
-                "SERVEUR\n${if (flag.isNotBlank()) "$flag  " else ""}$name\n$protocol  ·  $host:$port\nÉTAT : $state"
+                "SERVEUR\n${if (flag.isNotBlank()) "$flag  " else ""}$name\n$protocol  ·  $host:$portLabel\nÉTAT : $state"
             serverCardView.alpha = 1f
         } catch (_: Exception) {
             serverCardView.text = "SERVEUR\nConfiguration enregistrée mais illisible."
@@ -1574,6 +1578,20 @@ class MainActivity : Activity() {
         updateConnectionButton()
 
         // SETTINGS BUTTON
+        val zivpnCatalogButton = Button(this).apply {
+            text = "SERVEURS ZIVPN UDP"
+            textSize = 14f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(android.graphics.Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.rgb(0, 125, 145))
+                cornerRadius = 18f
+            }
+            minimumHeight = (50 * resources.displayMetrics.density).toInt()
+            setPadding(12, 8, 12, 8)
+            setOnClickListener { showZivpnCatalogDialog() }
+        }
+
         val settingsButton = Button(this).apply {
             text = "⚙ PARAMÈTRES"
 
@@ -1631,6 +1649,10 @@ class MainActivity : Activity() {
             bottomMargin = (8 * resources.displayMetrics.density).toInt()
         })
         layout.addView(serverToolsRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = (8 * resources.displayMetrics.density).toInt() })
+        layout.addView(zivpnCatalogButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = (8 * resources.displayMetrics.density).toInt() })
@@ -1698,7 +1720,7 @@ class MainActivity : Activity() {
         logsCard.visibility = View.GONE
 
         val homeViews = listOf(
-            status, protocolView, serverCardView, serverToolsRow, deviceInfoView, connectButton,
+            status, protocolView, serverCardView, serverToolsRow, zivpnCatalogButton, deviceInfoView, connectButton,
             trafficTitle, trafficRowOne, trafficRowTwo,
             trafficTotalCard, trafficRateView, settingsButton
         )
@@ -1818,6 +1840,136 @@ class MainActivity : Activity() {
         setContentView(rootLayout)
         refreshDeviceLogHeader()
         refreshServerCard()
+    }
+
+    /**
+     * ZIVPN's reference server installer uses the Hysteria v1 wire protocol:
+     * auth passwords, obfs="zivpn", a self-signed certificate with CN=zivpn,
+     * and optional UDP port hopping through the published range.
+     */
+    private fun buildZivpnOutbound(server: ZivpnServer): JSONObject {
+        val portEntries = server.portRange.split(",")
+            .map { it.trim().replace('-', ':') }
+            .filter { it.isNotEmpty() }
+        require(server.port in 1..65535 && portEntries.isNotEmpty()) {
+            "Port ou plage UDP invalide."
+        }
+        val hasHopping = portEntries.any { it.contains(':') } || portEntries.size > 1
+        val outbound = JSONObject().apply {
+            put("type", "hysteria")
+            put("server", server.host)
+            // sing-box forbids combining server_port with server_ports.
+            // A port range/list must be configured exclusively through server_ports.
+            if (!hasHopping) put("server_port", server.port)
+            put("auth_str", server.password)
+            put("obfs", "zivpn")
+            put("tls", JSONObject().apply {
+                put("enabled", true)
+                put("server_name", "zivpn")
+                put("insecure", true)
+            })
+        }
+        if (hasHopping) {
+            outbound.put("server_ports", JSONArray(portEntries))
+            outbound.put("hop_interval", "30s")
+        }
+        return outbound
+    }
+
+    private fun showZivpnCatalogDialog() {
+        if (!ClientAuthManager.hasStoredToken(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("SERVEURS ZIVPN UDP")
+                .setMessage("Connecte-toi à ton compte XXX-CORE VPN avec un abonnement actif pour consulter le catalogue.")
+                .setPositiveButton("FERMER", null)
+                .show()
+            return
+        }
+
+        val loading = AlertDialog.Builder(this)
+            .setTitle("SERVEURS ZIVPN UDP")
+            .setMessage("Chargement sécurisé du catalogue…")
+            .setNegativeButton("ANNULER", null)
+            .create()
+        loading.show()
+
+        Thread({
+            val result = try {
+                Pair(ClientAuthManager.fetchZivpnServers(applicationContext), null)
+            } catch (error: Exception) {
+                Pair(emptyList<ZivpnServer>(), error.message ?: "Erreur de chargement.")
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (!loading.isShowing) return@runOnUiThread
+                loading.dismiss()
+                val servers = result.first
+                val error = result.second
+                if (error != null) {
+                    AlertDialog.Builder(this)
+                        .setTitle("CATALOGUE INDISPONIBLE")
+                        .setMessage(error)
+                        .setPositiveButton("FERMER", null)
+                        .show()
+                    return@runOnUiThread
+                }
+                if (servers.isEmpty()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("SERVEURS ZIVPN UDP")
+                        .setMessage("Aucun serveur actif et non expiré n'est disponible pour le moment.")
+                        .setPositiveButton("FERMER", null)
+                        .show()
+                    return@runOnUiThread
+                }
+                val formatter = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+                val labels = servers.map { server ->
+                    "${server.provider}\n${server.host}:${server.portRange}\nExpire le ${formatter.format(Date(server.expiresAt * 1000L))}"
+                }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("SERVEURS ZIVPN UDP · ${servers.size}")
+                    .setItems(labels) { _, which ->
+                        val server = servers[which]
+                        AlertDialog.Builder(this)
+                            .setTitle(server.provider)
+                            .setMessage(
+                                "Hôte : ${server.host}\nPlage UDP : ${server.portRange}\n" +
+                                    "Protocole : Hysteria v1 / ZIVPN\n" +
+                                    "Expiration : ${formatter.format(Date(server.expiresAt * 1000L))}\n\n" +
+                                    "Le mot de passe sera transmis au moteur de façon sécurisée. Le certificat auto-signé standard ZIVPN sera accepté."
+                            )
+                            .setNegativeButton("ANNULER", null)
+                            .setPositiveButton("SE CONNECTER") { _, _ ->
+                                try {
+                                    val outbound = buildZivpnOutbound(server)
+                                    SecurePreferenceStore.putString(
+                                        this,
+                                        "imported_vmess_outbound",
+                                        outbound.toString()
+                                    )
+                                    SecurePreferenceStore.putString(
+                                        this,
+                                        "imported_vmess_name",
+                                        "ZIVPN UDP · ${server.provider}"
+                                    )
+                                    getPreferences(MODE_PRIVATE).edit()
+                                        .putLong("zivpn_selected_expires_at", server.expiresAt)
+                                        .apply()
+                                    status.text = "Serveur ZIVPN sélectionné"
+                                    verifyAccessAndPrepareVpn()
+                                } catch (error: Exception) {
+                                    Toast.makeText(
+                                        this,
+                                        "Impossible de préparer ZIVPN : ${error.message ?: "erreur inconnue"}",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                            .show()
+                    }
+                    .setNegativeButton("FERMER", null)
+                    .show()
+            }
+        }).start()
     }
 
     private fun confirmClientLogout() {
@@ -2341,17 +2493,6 @@ class MainActivity : Activity() {
 
         val prefs = getPreferences(MODE_PRIVATE)
         val signedConfigExpiry = prefs.getLong("xxxcore_expires_at", 0L)
-        if (signedConfigExpiry > 0L &&
-            System.currentTimeMillis() / 1000L >= signedConfigExpiry
-        ) {
-            status.text = "Configuration XXXCORE expirée"
-            Toast.makeText(
-                this,
-                "Cette configuration signée a expiré. Importe un fichier valide.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
 
         val outboundJson = SecurePreferenceStore.getString(
             this,
@@ -2372,7 +2513,19 @@ class MainActivity : Activity() {
         }
 
         try {
-            JSONObject(outboundJson)
+            val selectedOutbound = JSONObject(outboundJson)
+            val isZivpnOutbound = selectedOutbound.optString("type") == "hysteria" &&
+                selectedOutbound.optString("obfs") == "zivpn"
+            val selectedExpiry = if (isZivpnOutbound) {
+                prefs.getLong("zivpn_selected_expires_at", 0L)
+            } else {
+                signedConfigExpiry
+            }
+            if (selectedExpiry > 0L && System.currentTimeMillis() / 1000L >= selectedExpiry) {
+                status.text = if (isZivpnOutbound) "Serveur ZIVPN expiré" else "Configuration XXXCORE expirée"
+                Toast.makeText(this, if (isZivpnOutbound) "Ce serveur ZIVPN a expiré. Sélectionne un serveur actif." else "Cette configuration signée a expiré. Importe un fichier valide.", Toast.LENGTH_LONG).show()
+                return
+            }
 
             clearEngineLogs()
 
@@ -2388,7 +2541,7 @@ class MainActivity : Activity() {
                 )
                 putExtra(
                     FrankVpnService.EXTRA_CONFIG_EXPIRES_AT,
-                    signedConfigExpiry
+                    selectedExpiry
                 )
                 putExtra(
                     FrankVpnService.EXTRA_PROFILE_NAME,

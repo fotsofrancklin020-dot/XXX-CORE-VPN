@@ -16,7 +16,7 @@
       --line:#29394f;
       --text:#edf3fb;
       --muted:#9aabc0;
-      --accent:#46d6a3;
+      --accent:#25d6d2;
       --danger:#ff7185;
     }
 
@@ -85,7 +85,7 @@
       border-radius:13px;
       display:grid;
       place-items:center;
-      background:linear-gradient(135deg,#46d6a3,#78aaff);
+      background:linear-gradient(135deg,#25d6d2,#4a8dff);
       color:#07150f;
       font-weight:950;
       font-size:19px;
@@ -99,7 +99,7 @@
       border:1px solid var(--line);
       border-radius:18px;
       padding:22px;
-      box-shadow:0 18px 55px #0003;
+      box-shadow:0 18px 55px #0003,0 0 0 1px #25d6d20a;
     }
 
     .login {
@@ -629,6 +629,75 @@
         ></div>
       </section>
 
+      <!-- GESTION DES COMPTES ZIVPN UDP -->
+      <section id="zivpnPanel" class="panel" style="margin-top:20px">
+        <div class="toolbar">
+          <div>
+            <div class="eyebrow">Moteur UDP</div>
+            <h2>Comptes ZIVPN</h2>
+          </div>
+          <button id="refreshZivpnBtn" class="secondary" type="button">Actualiser ZIVPN</button>
+        </div>
+        <p>Les comptes sont enregistrés dans Cloudflare D1. Après une modification, lance la synchronisation sur le téléphone hôte et redémarre le moteur UDP pour appliquer les changements.</p>
+        <form id="zivpnCreateForm" class="create">
+          <div class="field">
+            <label for="zivpnUsername">Identifiant UDP</label>
+            <input id="zivpnUsername" required minlength="3" maxlength="32"
+              pattern="[a-zA-Z0-9_.-]+" placeholder="client_udp_001" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="zivpnPassword">Mot de passe UDP (10 caractères minimum)</label>
+            <input id="zivpnPassword" type="password" required minlength="10" maxlength="128"
+              autocomplete="new-password" placeholder="Mot de passe du client">
+          </div>
+          <div class="field">
+            <label for="zivpnDuration">Durée (jours)</label>
+            <input id="zivpnDuration" type="number" min="1" max="3650" step="1" value="30" required>
+          </div>
+          <div class="field">
+            <label for="zivpnQuota">Quota en octets (0 = illimité)</label>
+            <input id="zivpnQuota" type="number" min="0" step="1" value="0" required>
+          </div>
+          <button id="zivpnCreateBtn" type="submit">Créer compte UDP</button>
+        </form>
+        <div id="zivpnMessage" class="notice" role="status"></div>
+        <div class="tablewrap">
+          <table>
+            <thead><tr>
+              <th>Identifiant</th><th>État</th><th>Expiration</th>
+              <th>Quota</th><th>Consommation</th><th>Actions</th>
+            </tr></thead>
+            <tbody id="zivpnAccountsBody">
+              <tr><td colspan="6" class="empty">Chargement des comptes ZIVPN…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SERVEURS ZIVPN UDP AJOUTES MANUELLEMENT -->
+      <section id="zivpnServersPanel" class="panel" style="margin-top:20px">
+        <div class="toolbar">
+          <div><div class="eyebrow">Serveurs SSH gratuits · Ajout manuel</div><h2>Serveurs ZIVPN UDP</h2></div>
+          <button id="refreshZivpnServersBtn" class="secondary" type="button">Actualiser les serveurs</button>
+          <button id="checkZivpnKeyBtn" class="secondary" type="button">Vérifier la clé de chiffrement</button>
+        </div>
+        <p>Enregistre les paramètres UDP fournis par ton fournisseur SSH. Le mot de passe UDP est chiffré avant son stockage dans D1. Cette liste est distincte des comptes clients ZIVPN.</p>
+        <form id="zivpnServerCreateForm" class="create">
+          <div class="field"><label for="zivpnServerProvider">Fournisseur</label><input id="zivpnServerProvider" required maxlength="100" placeholder="Nom du fournisseur"></div>
+          <div class="field"><label for="zivpnServerHost">Adresse IP / hôte</label><input id="zivpnServerHost" required maxlength="253" placeholder="38.250.116.74"></div>
+          <div class="field"><label for="zivpnServerPort">Port(s) UDP</label><input id="zivpnServerPort" type="text" required maxlength="80" value="6000-19999" placeholder="6000-19999"></div>
+          <div class="field"><label for="zivpnServerPassword">Mot de passe UDP</label><input id="zivpnServerPassword" type="password" required maxlength="128" autocomplete="new-password" placeholder="Mot de passe UDP"></div>
+          <div class="field"><label for="zivpnServerDuration">Durée (jours)</label><input id="zivpnServerDuration" type="number" min="1" max="3650" step="1" value="30" required></div>
+          <button id="zivpnServerCreateBtn" type="submit">Enregistrer le serveur</button>
+        </form>
+        <div id="zivpnServersMessage" class="notice" role="status"></div>
+        <div id="zivpnKeyStatus" class="notice" role="status" aria-live="polite">État de la clé de chiffrement : non vérifié.</div>
+        <div class="tablewrap"><table>
+          <thead><tr><th>Fournisseur</th><th>Adresse</th><th>Ports UDP</th><th>État</th><th>Expiration</th><th>Actions</th></tr></thead>
+          <tbody id="zivpnServersBody"><tr><td colspan="6" class="empty">Chargement des serveurs UDP…</td></tr></tbody>
+        </table></div>
+      </section>
+
       <!-- DEMANDES D'INSCRIPTION -->
 
       <section class="panel" style="margin-top:20px">
@@ -680,9 +749,6 @@
 
         <div id="dashboardMessage" class="notice" role="alert"></div>
       </section>
-
-    </section>
-
 
       <!-- FREE VPN SESSIONS - INDEPENDENT FROM SUBSCRIPTIONS -->
       <section class="panel" style="margin-top:20px">
@@ -848,6 +914,8 @@
       loadDashboard();
       loadRegistrationRequests();
       loadFreeVpnSessions();
+      loadZivpnAccounts();
+      loadZivpnServers();
     }
 
     // CONNEXION ADMINISTRATEUR
@@ -1608,10 +1676,264 @@
 
     // ACTUALISATION
 
+    // GESTION ZIVPN UDP
+    function zivpnInfoCell(row, value) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.append(cell);
+      return cell;
+    }
+
+    async function loadZivpnAccounts() {
+      const body = $("zivpnAccountsBody");
+      body.replaceChildren();
+      const loading = document.createElement("tr");
+      zivpnInfoCell(loading, "Chargement…");
+      body.append(loading);
+      try {
+        const result = await api("/admin/zivpn/accounts");
+        body.replaceChildren();
+        if (!result.accounts || result.accounts.length === 0) {
+          const row = document.createElement("tr");
+          const cell = zivpnInfoCell(row, "Aucun compte ZIVPN enregistré.");
+          cell.colSpan = 6;
+          cell.className = "empty";
+          body.append(row);
+          return;
+        }
+        for (const account of result.accounts) {
+          const row = document.createElement("tr");
+          zivpnInfoCell(row, account.username);
+          const statusCell = zivpnInfoCell(row, account.effective_status);
+          statusCell.className = "status" + (account.effective_status === "active" ? "" : " off");
+          zivpnInfoCell(row, formatDate(account.expires_at));
+          zivpnInfoCell(row, account.quota_bytes === 0 ? "Illimité" : formatBytes(account.quota_bytes));
+          zivpnInfoCell(row, formatBytes(Number(account.upload_bytes || 0) + Number(account.download_bytes || 0)));
+          const actions = document.createElement("td");
+          const actionWrap = document.createElement("div");
+          actionWrap.className = "request-actions";
+          const statusButton = document.createElement("button");
+          statusButton.className = "secondary";
+          statusButton.type = "button";
+          statusButton.textContent = account.status === "active" ? "Suspendre" : "Activer";
+          statusButton.addEventListener("click", () => changeZivpnStatus(account));
+          const renewButton = document.createElement("button");
+          renewButton.className = "secondary";
+          renewButton.type = "button";
+          renewButton.textContent = "Renouveler";
+          renewButton.addEventListener("click", () => renewZivpnAccount(account));
+          const deleteButton = document.createElement("button");
+          deleteButton.className = "danger";
+          deleteButton.type = "button";
+          deleteButton.textContent = "Supprimer définitivement";
+          deleteButton.addEventListener("click", () => deleteZivpnAccount(account));
+          actionWrap.append(statusButton, renewButton, deleteButton);
+          actions.append(actionWrap);
+          row.append(actions);
+          body.append(row);
+        }
+      } catch (error) {
+        body.replaceChildren();
+        const row = document.createElement("tr");
+        const cell = zivpnInfoCell(row, "Erreur : " + error.message);
+        cell.colSpan = 6;
+        body.append(row);
+      }
+    }
+
+    async function changeZivpnStatus(account) {
+      const nextStatus = account.status === "active" ? "suspended" : "active";
+      if (!confirm("Voulez-vous vraiment " + (nextStatus === "active" ? "activer" : "suspendre") + " le compte " + account.username + " ?")) return;
+      try {
+        await api("/admin/zivpn/accounts/" + encodeURIComponent(account.id), {
+          method: "PATCH", body: JSON.stringify({ status: nextStatus })
+        });
+        $("zivpnMessage").textContent = "Statut ZIVPN mis à jour.";
+        $("zivpnMessage").classList.add("success");
+        await loadZivpnAccounts();
+      } catch (error) {
+        $("zivpnMessage").classList.remove("success");
+        $("zivpnMessage").textContent = error.message;
+      }
+    }
+
+    async function renewZivpnAccount(account) {
+      const duration = Number(prompt("Nombre de jours à ajouter pour " + account.username + " :", "30"));
+      if (!Number.isInteger(duration) || duration < 1 || duration > 3650) return;
+      try {
+        await api("/admin/zivpn/accounts/" + encodeURIComponent(account.id), {
+          method: "PATCH", body: JSON.stringify({ duration_days: duration })
+        });
+        $("zivpnMessage").textContent = "Compte renouvelé.";
+        $("zivpnMessage").classList.add("success");
+        await loadZivpnAccounts();
+      } catch (error) {
+        $("zivpnMessage").classList.remove("success");
+        $("zivpnMessage").textContent = error.message;
+      }
+    }
+
+    async function deleteZivpnAccount(account) {
+      if (!confirm("SUPPRESSION DÉFINITIVE : effacer le compte UDP " + account.username + " ? Cette action est irréversible.")) return;
+      try {
+        await api("/admin/zivpn/accounts/" + encodeURIComponent(account.id) + "?permanent=true", { method: "DELETE" });
+        $("zivpnMessage").textContent = "Compte ZIVPN supprimé définitivement.";
+        $("zivpnMessage").classList.add("success");
+        await loadZivpnAccounts();
+      } catch (error) {
+        $("zivpnMessage").classList.remove("success");
+        $("zivpnMessage").textContent = error.message;
+      }
+    }
+
+    $("zivpnCreateForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const button = $("zivpnCreateBtn");
+      button.disabled = true;
+      $("zivpnMessage").classList.remove("success");
+      $("zivpnMessage").textContent = "";
+      try {
+        const result = await api("/admin/zivpn/accounts", {
+          method: "POST",
+          body: JSON.stringify({
+            username: $("zivpnUsername").value.trim(),
+            password: $("zivpnPassword").value,
+            duration_days: Number($("zivpnDuration").value),
+            quota_bytes: Number($("zivpnQuota").value)
+          })
+        });
+        $("zivpnMessage").classList.add("success");
+        $("zivpnMessage").textContent = result.message || "Compte ZIVPN créé.";
+        $("zivpnCreateForm").reset();
+        $("zivpnDuration").value = "30";
+        $("zivpnQuota").value = "0";
+        await loadZivpnAccounts();
+      } catch (error) {
+        $("zivpnMessage").classList.remove("success");
+        $("zivpnMessage").textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    // DIAGNOSTIC NON-SECRET DE LA CLE ZIVPN
+    async function checkZivpnEncryptionKey() {
+      const button = $("checkZivpnKeyBtn");
+      const status = $("zivpnKeyStatus");
+      button.disabled = true;
+      status.classList.remove("success");
+      status.textContent = "Vérification de la clé en cours…";
+      try {
+        const result = await api("/admin/zivpn/encryption-key-status");
+        const valid = result.status === "valid" && result.aes_256_gcm_importable === true;
+        status.classList.toggle("success", valid);
+        status.textContent = valid
+          ? "Clé valide : Base64 correcte, 32 octets et import AES-256-GCM réussi."
+          : "Clé invalide ou inutilisable : " + (result.reason || "raison non précisée") +
+            " (octets décodés : " + (result.decoded_bytes ?? "inconnu") + ").";
+      } catch (error) {
+        status.classList.remove("success");
+        status.textContent = "Échec du diagnostic : " + error.message;
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    $("checkZivpnKeyBtn").addEventListener("click", checkZivpnEncryptionKey);
+
+    // GESTION DES SERVEURS ZIVPN UDP (AJOUT MANUEL)
+    async function loadZivpnServers() {
+      const body = $("zivpnServersBody");
+      body.replaceChildren();
+      try {
+        const result = await api("/admin/zivpn/servers");
+        if (!result.servers || result.servers.length === 0) {
+          const row = document.createElement("tr");
+          const cell = zivpnInfoCell(row, "Aucun serveur UDP enregistré.");
+          cell.colSpan = 6; cell.className = "empty"; body.append(row); return;
+        }
+        for (const server of result.servers) {
+          const row = document.createElement("tr");
+          zivpnInfoCell(row, server.provider); zivpnInfoCell(row, server.host);
+          zivpnInfoCell(row, String(server.udp_port_range || server.udp_port));
+          const status = zivpnInfoCell(row, server.effective_status);
+          status.className = "status" + (server.effective_status === "active" ? "" : " off");
+          zivpnInfoCell(row, formatDate(server.expires_at));
+          const actions = document.createElement("td");
+          const wrap = document.createElement("div"); wrap.className = "request-actions";
+          const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "secondary";
+          toggle.textContent = server.status === "active" ? "Suspendre" : "Activer";
+          toggle.addEventListener("click", () => changeZivpnServerStatus(server));
+          const renew = document.createElement("button"); renew.type = "button"; renew.className = "secondary";
+          renew.textContent = "Renouveler"; renew.addEventListener("click", () => renewZivpnServer(server));
+          const disable = document.createElement("button"); disable.type = "button"; disable.className = "danger";
+          disable.textContent = "Désactiver"; disable.addEventListener("click", () => disableZivpnServer(server));
+          wrap.append(toggle, renew, disable); actions.append(wrap); row.append(actions); body.append(row);
+        }
+      } catch (error) {
+        const row = document.createElement("tr"); const cell = zivpnInfoCell(row, "Erreur : " + error.message);
+        cell.colSpan = 6; body.append(row);
+      }
+    }
+
+    async function changeZivpnServerStatus(server) {
+      const status = server.status === "active" ? "suspended" : "active";
+      if (!confirm((status === "active" ? "Activer" : "Suspendre") + " le serveur " + server.host + " ?")) return;
+      try {
+        await api("/admin/zivpn/servers/" + encodeURIComponent(server.id), { method: "PATCH", body: JSON.stringify({ status }) });
+        $("zivpnServersMessage").textContent = "Statut du serveur mis à jour.";
+        $("zivpnServersMessage").classList.add("success"); await loadZivpnServers();
+      } catch (error) { $("zivpnServersMessage").classList.remove("success"); $("zivpnServersMessage").textContent = error.message; }
+    }
+
+    async function renewZivpnServer(server) {
+      const duration = Number(prompt("Nombre de jours à ajouter pour " + server.host + " :", "30"));
+      if (!Number.isInteger(duration) || duration < 1 || duration > 3650) return;
+      try {
+        await api("/admin/zivpn/servers/" + encodeURIComponent(server.id), { method: "PATCH", body: JSON.stringify({ duration_days: duration }) });
+        $("zivpnServersMessage").textContent = "Serveur renouvelé.";
+        $("zivpnServersMessage").classList.add("success"); await loadZivpnServers();
+      } catch (error) { $("zivpnServersMessage").classList.remove("success"); $("zivpnServersMessage").textContent = error.message; }
+    }
+
+    async function disableZivpnServer(server) {
+      if (!confirm("Désactiver le serveur " + server.host + " ? Son historique sera conservé.")) return;
+      try {
+        await api("/admin/zivpn/servers/" + encodeURIComponent(server.id), { method: "DELETE" });
+        $("zivpnServersMessage").textContent = "Serveur désactivé. Historique conservé.";
+        $("zivpnServersMessage").classList.add("success"); await loadZivpnServers();
+      } catch (error) { $("zivpnServersMessage").classList.remove("success"); $("zivpnServersMessage").textContent = error.message; }
+    }
+
+    $("zivpnServerCreateForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const button = $("zivpnServerCreateBtn"); button.disabled = true;
+      $("zivpnServersMessage").classList.remove("success"); $("zivpnServersMessage").textContent = "";
+      try {
+        const result = await api("/admin/zivpn/servers", { method: "POST", body: JSON.stringify({
+          provider: $("zivpnServerProvider").value.trim(), host: $("zivpnServerHost").value.trim(),
+          udp_port_range: $("zivpnServerPort").value.trim(), udp_password: $("zivpnServerPassword").value,
+duration_days: Number($("zivpnServerDuration").value)
+        }) });
+        $("zivpnServersMessage").classList.add("success");
+        $("zivpnServersMessage").textContent = result.message || "Serveur UDP enregistré.";
+        $("zivpnServerCreateForm").reset(); $("zivpnServerDuration").value = "30";
+        await loadZivpnServers();
+      } catch (error) {
+        $("zivpnServersMessage").classList.remove("success"); $("zivpnServersMessage").textContent = error.message;
+      } finally { button.disabled = false; }
+    });
+    $("refreshZivpnServersBtn").addEventListener("click", loadZivpnServers);
+
+    $("refreshZivpnBtn").addEventListener("click", loadZivpnAccounts);
+    $("refreshZivpnServersBtn").addEventListener("click", loadZivpnServers);
+
     $("refreshBtn").addEventListener("click", () => {
       loadDashboard();
       loadRegistrationRequests();
       loadFreeVpnSessions();
+      loadZivpnAccounts();
+      loadZivpnServers();
     });
 
     $("refreshRequestsBtn").addEventListener(

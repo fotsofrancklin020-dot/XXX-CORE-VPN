@@ -1,0 +1,223 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
+
+globalThis.crypto ??= webcrypto;
+const { default: worker } = await import("../index.ts");
+
+const now = Math.floor(Date.now() / 1000);
+const token = "a".repeat(64);
+const keyBytes = new Uint8Array(32).fill(7);
+const encryptionKey = Buffer.from(keyBytes).toString("base64");
+
+function b64(bytes) { return Buffer.from(bytes).toString("base64"); }
+
+async function encryptPassword(password) {
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const key = await webcrypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM" }, false, ["encrypt"]);
+  const encrypted = new Uint8Array(await webcrypto.subtle.encrypt(
+    { name: "AES-GCM", iv, tagLength: 128 }, key, new TextEncoder().encode(password)
+  ));
+  return `v1.${b64(iv)}.${b64(encrypted)}`;
+}
+
+class MockD1 {
+  constructor({ session = null, subscription = null, servers = [], adminSession = null } = {}) {
+    Object.assign(this, { session, subscription, servers, adminSession });
+    this.queries = [];
+  }
+  prepare(sql) {
+    const db = this;
+    return {
+      values: [],
+      bind(...values) { this.values = values; return this; },
+      async first() {
+        db.queries.push({ sql, values: this.values });
+        if (sql.includes("FROM client_auth_sessions s")) return db.session;
+        if (sql.includes("FROM client_subscriptions")) return db.subscription;
+        if (sql.includes("FROM admin_sessions")) return db.adminSession;
+        return null;
+      },
+      async all() {
+        db.queries.push({ sql, values: this.values });
+        return sql.includes("FROM zivpn_servers") ? { results: db.servers } : { results: [] };
+      },
+      async run() {
+        db.queries.push({ sql, values: this.values });
+        return { meta: { changes: 1 } };
+      },
+    };
+  }
+}
+
+function makeEnv(options = {}) {
+  return {
+    DB: new MockD1(options),
+    ASSETS: { fetch: async () => new Response("assets") },
+    XXXCORE_ADMIN_SECRET: "configured-admin-secret",
+    ZIVPN_SYNC_ENCRYPTION_KEY: encryptionKey,
+  };
+}
+
+function clientRequest(auth = `Bearer ${token}`) {
+  return new Request("https://worker.test/client/zivpn/servers", {
+    method: "POST",
+    headers: auth === null ? {} : { Authorization: auth },
+  });
+}
+
+test("client catalogue rejects missing bearer token", async () => {
+  assert.equal((await worker.fetch(clientRequest(null), makeEnv())).status, 401);
+});
+
+test("client catalogue rejects malformed bearer token", async () => {
+  assert.equal((await worker.fetch(clientRequest("Bearer invalid"), makeEnv())).status, 401);
+});
+
+test("client catalogue fails closed without encryption key", async () => {
+  const runtime = makeEnv();
+  delete runtime.ZIVPN_SYNC_ENCRYPTION_KEY;
+  assert.equal((await worker.fetch(clientRequest(), runtime)).status, 503);
+});
+
+test("client catalogue rejects expired session", async () => {
+  const runtime = makeEnv({ session: {
+    session_id: "s1", client_id: "c1", expires_at: now - 1, revoked: 0, username: "client", active: 1,
+  } });
+  assert.equal((await worker.fetch(clientRequest(), runtime)).status, 401);
+});
+
+test("client catalogue rejects revoked session", async () => {
+  const runtime = makeEnv({ session: {
+    session_id: "s1", client_id: "c1", expires_at: now + 3600, revoked: 1, username: "client", active: 1,
+  } });
+  assert.equal((await worker.fetch(clientRequest(), runtime)).status, 401);
+});
+
+test("client catalogue rejects disabled client account", async () => {
+  const runtime = makeEnv({ session: {
+    session_id: "s1", client_id: "c1", expires_at: now + 3600, revoked: 0, username: "client", active: 0,
+  } });
+  assert.equal((await worker.fetch(clientRequest(), runtime)).status, 403);
+});
+
+test("client catalogue rejects missing active subscription", async () => {
+  const runtime = makeEnv({
+    session: { session_id: "s1", client_id: "c1", expires_at: now + 3600, revoked: 0, username: "client", active: 1 },
+    subscription: null,
+  });
+  assert.equal((await worker.fetch(clientRequest(), runtime)).status, 403);
+});
+
+test("client catalogue decrypts UDP password and returns no-store response", async () => {
+  const runtime = makeEnv({
+    session: { session_id: "s1", client_id: "c1", expires_at: now + 3600, revoked: 0, username: "client", active: 1 },
+    subscription: { id: "sub1" },
+    servers: [{
+      id: "server1", provider: "Test provider", host: "192.0.2.10", udp_port: 6000,
+      udp_port_range: "6000-6010", udp_password_ciphertext: await encryptPassword("test-zivpn-password"),
+      expires_at: now + 86400,
+    }],
+  });
+  const response = await worker.fetch(clientRequest(), runtime);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.equal(body.count, 1);
+  assert.equal(body.servers[0].password, "test-zivpn-password");
+  assert.equal(body.servers[0].port_range, "6000-6010");
+  assert.ok(runtime.DB.queries.some(({ sql }) => sql.includes("status = 'active' AND expires_at > ?")));
+});
+
+test("admin catalogue requires configured admin secret", async () => {
+  const runtime = makeEnv();
+  delete runtime.XXXCORE_ADMIN_SECRET;
+  const response = await worker.fetch(new Request("https://worker.test/admin/zivpn/servers"), runtime);
+  assert.equal(response.status, 503);
+});
+
+test("admin catalogue rejects missing admin session", async () => {
+  const response = await worker.fetch(new Request("https://worker.test/admin/zivpn/servers", {
+    headers: { Authorization: `Bearer ${token}` },
+  }), makeEnv());
+  assert.equal(response.status, 403);
+});
+
+test("private sync endpoint requires configured sync token", async () => {
+  const runtime = makeEnv();
+  delete runtime.ZIVPN_SYNC_TOKEN;
+  const response = await worker.fetch(new Request("https://worker.test/internal/zivpn/sync"), runtime);
+  assert.equal(response.status, 503);
+});
+
+test("private sync endpoint rejects incorrect sync token", async () => {
+  const runtime = makeEnv();
+  runtime.ZIVPN_SYNC_TOKEN = "expected-secret";
+  const response = await worker.fetch(new Request("https://worker.test/internal/zivpn/sync", {
+    headers: { Authorization: "Bearer incorrect-secret" },
+  }), runtime);
+  assert.equal(response.status, 401);
+});
+
+
+test("admin ZIVPN key diagnostic rejects missing admin session", async () => {
+  const response = await worker.fetch(new Request("https://worker.test/admin/zivpn/encryption-key-status"), makeEnv());
+  assert.equal(response.status, 403);
+});
+
+test("admin ZIVPN key diagnostic validates a canonical 32-byte AES key without exposing it", async () => {
+  const runtime = makeEnv({
+    adminSession: { id: "admin-session-1" },
+  });
+  const adminToken = "b".repeat(64);
+  const adminHash = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(adminToken));
+  const adminHashHex = Array.from(new Uint8Array(adminHash)).map(byte => byte.toString(16).padStart(2, "0")).join("");
+  runtime.DB.adminSession = { id: "admin-session-1" };
+  runtime.DB.prepare = ((original) => function(sql) {
+    const statement = original.call(this, sql);
+    const originalFirst = statement.first;
+    statement.first = async function() {
+      if (sql.includes("FROM admin_sessions")) return runtime.DB.adminSession;
+      return originalFirst.call(this);
+    };
+    return statement;
+  })(runtime.DB.prepare);
+  const response = await worker.fetch(new Request("https://worker.test/admin/zivpn/encryption-key-status", {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  }), runtime);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(body, {
+    status: "valid",
+    configured: true,
+    base64_valid: true,
+    decoded_bytes: 32,
+    aes_256_gcm_importable: true,
+    reason: null,
+  });
+  assert.equal(JSON.stringify(body).includes(encryptionKey), false);
+  assert.equal(adminHashHex.length, 64);
+});
+
+test("admin ZIVPN key diagnostic reports invalid Base64 without returning secret", async () => {
+  const runtime = makeEnv({ adminSession: { id: "admin-session-1" } });
+  runtime.ZIVPN_SYNC_ENCRYPTION_KEY = "not-base64!";
+  const adminToken = "c".repeat(64);
+  runtime.DB.prepare = ((original) => function(sql) {
+    const statement = original.call(this, sql);
+    const originalFirst = statement.first;
+    statement.first = async function() {
+      if (sql.includes("FROM admin_sessions")) return runtime.DB.adminSession;
+      return originalFirst.call(this);
+    };
+    return statement;
+  })(runtime.DB.prepare);
+  const response = await worker.fetch(new Request("https://worker.test/admin/zivpn/encryption-key-status", {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  }), runtime);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.status, "invalid");
+  assert.equal(body.reason, "invalid_base64_format");
+  assert.equal(JSON.stringify(body).includes("not-base64!"), false);
+});

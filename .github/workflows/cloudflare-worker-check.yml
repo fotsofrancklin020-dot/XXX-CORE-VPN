@@ -1,7 +1,28 @@
 name: Cloudflare Worker Check
 
 on:
+  push:
+    branches:
+      - feature/zivpn-d1-sync-api
+    paths:
+      - "index.ts"
+      - "admin-panel/**"
+      - "migrations/**"
+      - "wrangler.jsonc"
+      - ".github/workflows/cloudflare-worker-check.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "index.ts"
+      - "admin-panel/**"
+      - "migrations/**"
+      - "wrangler.jsonc"
+      - ".github/workflows/cloudflare-worker-check.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -18,6 +39,18 @@ jobs:
 
       - name: Install Wrangler
         run: npm install --no-save wrangler@4
+
+      - name: Run ZIVPN Worker security tests
+        run: node --experimental-strip-types --test tests/zivpn-worker.test.mjs
+
+      - name: Validate ZIVPN D1 migrations locally
+        run: |
+          set -euo pipefail
+          db_file="$(mktemp)"
+          trap 'rm -f "$db_file"' EXIT
+          sqlite3 "$db_file" < migrations/0008_zivpn_servers.sql
+          sqlite3 "$db_file" < migrations/0009_zivpn_server_connection_fields.sql
+          sqlite3 "$db_file" "SELECT id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, expires_at FROM zivpn_servers LIMIT 0;"
 
       - name: Validate Worker without deploying
         run: npx wrangler deploy --dry-run --config wrangler.jsonc
