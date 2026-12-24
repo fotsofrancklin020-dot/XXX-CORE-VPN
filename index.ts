@@ -2402,6 +2402,101 @@ if (
   }
 }
 
+    // ADMIN - NON-SECRET ZIVPN ENCRYPTION KEY DIAGNOSTIC
+    if (url.pathname === "/admin/zivpn/encryption-key-status" && request.method === "GET") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+
+      const encodedKey = env.ZIVPN_SYNC_ENCRYPTION_KEY;
+      if (!encodedKey) {
+        return json({
+          status: "invalid",
+          configured: false,
+          base64_valid: false,
+          decoded_bytes: 0,
+          aes_256_gcm_importable: false,
+          reason: "secret_missing",
+        });
+      }
+
+      // Accept canonical standard Base64 only; never return or log the secret.
+      const canonicalBase64 =
+        /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+      if (!canonicalBase64.test(encodedKey)) {
+        return json({
+          status: "invalid",
+          configured: true,
+          base64_valid: false,
+          decoded_bytes: null,
+          aes_256_gcm_importable: false,
+          reason: "invalid_base64_format",
+        });
+      }
+
+      let keyBytes: Uint8Array;
+      try {
+        keyBytes = decodeBase64(encodedKey);
+        const canonical = btoa(Array.from(keyBytes, byte => String.fromCharCode(byte)).join(""));
+        if (canonical !== encodedKey) {
+          return json({
+            status: "invalid",
+            configured: true,
+            base64_valid: false,
+            decoded_bytes: keyBytes.length,
+            aes_256_gcm_importable: false,
+            reason: "non_canonical_base64",
+          });
+        }
+      } catch {
+        return json({
+          status: "invalid",
+          configured: true,
+          base64_valid: false,
+          decoded_bytes: null,
+          aes_256_gcm_importable: false,
+          reason: "base64_decode_failed",
+        });
+      }
+
+      if (keyBytes.length !== 32) {
+        return json({
+          status: "invalid",
+          configured: true,
+          base64_valid: true,
+          decoded_bytes: keyBytes.length,
+          aes_256_gcm_importable: false,
+          reason: "wrong_key_length",
+        });
+      }
+
+      try {
+        await crypto.subtle.importKey(
+          "raw",
+          keyBytes,
+          { name: "AES-GCM" },
+          false,
+          ["encrypt", "decrypt"]
+        );
+        return json({
+          status: "valid",
+          configured: true,
+          base64_valid: true,
+          decoded_bytes: 32,
+          aes_256_gcm_importable: true,
+          reason: null,
+        });
+      } catch {
+        return json({
+          status: "invalid",
+          configured: true,
+          base64_valid: true,
+          decoded_bytes: 32,
+          aes_256_gcm_importable: false,
+          reason: "aes_gcm_import_failed",
+        });
+      }
+    }
+
     // ADMIN - MANUALLY MANAGED ZIVPN UDP SERVERS
     if (url.pathname === "/admin/zivpn/servers" && request.method === "GET") {
       const authError = await requireAdmin(request, env);
