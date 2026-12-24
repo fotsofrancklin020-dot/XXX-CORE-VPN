@@ -206,8 +206,11 @@ class MainActivity : Activity() {
                 else -> type.uppercase()
             }
             val host = outbound.optString("server", "Serveur inconnu")
-            val port = outbound.optInt("server_port", 0)
-            val name = configName.ifBlank { "$host:$port" }
+            val portLabel = outbound.optInt("server_port", 0).takeIf { it in 1..65535 }?.toString()
+                ?: outbound.optJSONArray("server_ports")?.let { ports ->
+                    (0 until ports.length()).joinToString(",") { ports.optString(it) }
+                }.orEmpty().ifBlank { "port inconnu" }
+            val name = configName.ifBlank { "$host:$portLabel" }
             val flag = prefs.getString("custom_server_flag", "").orEmpty()
             val state = when {
                 !vpnEngineActive && !vpnStartRequested -> "PRÊT À CONNECTER"
@@ -216,7 +219,7 @@ class MainActivity : Activity() {
             }
 
             serverCardView.text =
-                "SERVEUR\n${if (flag.isNotBlank()) "$flag  " else ""}$name\n$protocol  ·  $host:$port\nÉTAT : $state"
+                "SERVEUR\n${if (flag.isNotBlank()) "$flag  " else ""}$name\n$protocol  ·  $host:$portLabel\nÉTAT : $state"
             serverCardView.alpha = 1f
         } catch (_: Exception) {
             serverCardView.text = "SERVEUR\nConfiguration enregistrée mais illisible."
