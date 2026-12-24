@@ -31,7 +31,9 @@ data class ZivpnServer(
     val provider: String,
     val host: String,
     val port: Int,
+    val portRange: String,
     val password: String,
+    val obfsPassword: String?,
     val expiresAt: Long
 )
 
@@ -207,12 +209,15 @@ object ClientAuthManager {
                 provider = item.getString("provider"),
                 host = item.getString("host"),
                 port = item.getInt("port"),
+                portRange = item.optString("port_range", item.getInt("port").toString()),
                 password = item.getString("password"),
+                obfsPassword = item.optString("obfs_password").takeIf { it.isNotBlank() },
                 expiresAt = item.getLong("expires_at")
             )
             require(server.id.isNotBlank() && server.provider.isNotBlank() &&
                 server.host.isNotBlank() && server.port in 1..65535 &&
-                server.password.isNotBlank() && server.expiresAt > 0L) {
+                server.portRange.isNotBlank() && server.password.isNotBlank() &&
+                server.expiresAt > 0L) {
                 "Entrée serveur ZIVPN invalide."
             }
             server
