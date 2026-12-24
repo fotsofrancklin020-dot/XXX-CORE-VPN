@@ -1947,7 +1947,7 @@ class MainActivity : Activity() {
                                         "ZIVPN UDP · ${server.provider}"
                                     )
                                     getPreferences(MODE_PRIVATE).edit()
-                                        .putLong("xxxcore_expires_at", server.expiresAt)
+                                        .putLong("zivpn_selected_expires_at", server.expiresAt)
                                         .apply()
                                     status.text = "Serveur ZIVPN sélectionné"
                                     verifyAccessAndPrepareVpn()
@@ -2488,17 +2488,6 @@ class MainActivity : Activity() {
 
         val prefs = getPreferences(MODE_PRIVATE)
         val signedConfigExpiry = prefs.getLong("xxxcore_expires_at", 0L)
-        if (signedConfigExpiry > 0L &&
-            System.currentTimeMillis() / 1000L >= signedConfigExpiry
-        ) {
-            status.text = "Configuration XXXCORE expirée"
-            Toast.makeText(
-                this,
-                "Cette configuration signée a expiré. Importe un fichier valide.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
 
         val outboundJson = SecurePreferenceStore.getString(
             this,
@@ -2519,7 +2508,19 @@ class MainActivity : Activity() {
         }
 
         try {
-            JSONObject(outboundJson)
+            val selectedOutbound = JSONObject(outboundJson)
+            val isZivpnOutbound = selectedOutbound.optString("type") == "hysteria" &&
+                selectedOutbound.optString("obfs") == "zivpn"
+            val selectedExpiry = if (isZivpnOutbound) {
+                prefs.getLong("zivpn_selected_expires_at", 0L)
+            } else {
+                signedConfigExpiry
+            }
+            if (selectedExpiry > 0L && System.currentTimeMillis() / 1000L >= selectedExpiry) {
+                status.text = if (isZivpnOutbound) "Serveur ZIVPN expiré" else "Configuration XXXCORE expirée"
+                Toast.makeText(this, if (isZivpnOutbound) "Ce serveur ZIVPN a expiré. Sélectionne un serveur actif." else "Cette configuration signée a expiré. Importe un fichier valide.", Toast.LENGTH_LONG).show()
+                return
+            }
 
             clearEngineLogs()
 
