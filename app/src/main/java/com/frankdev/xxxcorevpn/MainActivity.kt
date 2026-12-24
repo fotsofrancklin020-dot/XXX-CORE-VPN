@@ -37,6 +37,7 @@ import android.view.animation.LinearInterpolator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import org.json.JSONArray
 import org.json.JSONObject
 
 class MainActivity : Activity() {
@@ -1838,6 +1839,38 @@ class MainActivity : Activity() {
         refreshServerCard()
     }
 
+    /**
+     * ZIVPN's reference server installer uses the Hysteria v1 wire protocol:
+     * auth passwords, obfs="zivpn", a self-signed certificate with CN=zivpn,
+     * and optional UDP port hopping through the published range.
+     */
+    private fun buildZivpnOutbound(server: ZivpnServer): JSONObject {
+        val portEntries = server.portRange.split(",")
+            .map { it.trim().replace('-', ':') }
+            .filter { it.isNotEmpty() }
+        require(server.port in 1..65535 && portEntries.isNotEmpty()) {
+            "Port ou plage UDP invalide."
+        }
+        val outbound = JSONObject().apply {
+            put("type", "hysteria")
+            put("server", server.host)
+            put("server_port", server.port)
+            put("auth_str", server.password)
+            put("obfs", "zivpn")
+            put("tls", JSONObject().apply {
+                put("enabled", true)
+                put("server_name", "zivpn")
+                put("insecure", true)
+            })
+        }
+        val hasHopping = portEntries.any { it.contains(':') } || portEntries.size > 1
+        if (hasHopping) {
+            outbound.put("server_ports", JSONArray(portEntries))
+            outbound.put("hop_interval", "30s")
+        }
+        return outbound
+    }
+
     private fun showZivpnCatalogDialog() {
         if (!ClientAuthManager.hasStoredToken(this)) {
             AlertDialog.Builder(this)
@@ -1885,20 +1918,47 @@ class MainActivity : Activity() {
                 }
                 val formatter = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
                 val labels = servers.map { server ->
-                    "${server.provider}\n${server.host}:${server.port}\nExpire le ${formatter.format(Date(server.expiresAt * 1000L))}"
+                    "${server.provider}\n${server.host}:${server.portRange}\nExpire le ${formatter.format(Date(server.expiresAt * 1000L))}"
                 }.toTypedArray()
                 AlertDialog.Builder(this)
                     .setTitle("SERVEURS ZIVPN UDP · ${servers.size}")
-                    .setItems(labels) { dialog, which ->
+                    .setItems(labels) { _, which ->
                         val server = servers[which]
                         AlertDialog.Builder(this)
                             .setTitle(server.provider)
                             .setMessage(
-                                "Hôte : ${server.host}\nPort UDP : ${server.port}\n" +
+                                "Hôte : ${server.host}\nPlage UDP : ${server.portRange}\n" +
+                                    "Protocole : Hysteria v1 / ZIVPN\n" +
                                     "Expiration : ${formatter.format(Date(server.expiresAt * 1000L))}\n\n" +
-                                    "Serveur reçu de façon sécurisée. La connexion ZIVPN sera activée après intégration et validation du moteur client compatible."
+                                    "Le mot de passe sera transmis au moteur de façon sécurisée. Le certificat auto-signé standard ZIVPN sera accepté."
                             )
-                            .setPositiveButton("FERMER", null)
+                            .setNegativeButton("ANNULER", null)
+                            .setPositiveButton("SE CONNECTER") { _, _ ->
+                                try {
+                                    val outbound = buildZivpnOutbound(server)
+                                    SecurePreferenceStore.putString(
+                                        this,
+                                        "imported_vmess_outbound",
+                                        outbound.toString()
+                                    )
+                                    SecurePreferenceStore.putString(
+                                        this,
+                                        "imported_vmess_name",
+                                        "ZIVPN UDP · ${server.provider}"
+                                    )
+                                    getPreferences(MODE_PRIVATE).edit()
+                                        .putLong("xxxcore_expires_at", server.expiresAt)
+                                        .apply()
+                                    status.text = "Serveur ZIVPN sélectionné"
+                                    verifyAccessAndPrepareVpn()
+                                } catch (error: Exception) {
+                                    Toast.makeText(
+                                        this,
+                                        "Impossible de préparer ZIVPN : ${error.message ?: "erreur inconnue"}",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
                             .show()
                     }
                     .setNegativeButton("FERMER", null)
