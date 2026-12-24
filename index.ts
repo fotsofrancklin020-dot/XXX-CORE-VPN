@@ -1269,6 +1269,107 @@ if (
         }, 500);
       }
     }
+    // AUTHENTICATED ZIVPN SERVER CATALOG FOR ANDROID CLIENTS
+    if (
+      request.method === "POST" &&
+      url.pathname === "/client/zivpn/servers"
+    ) {
+      const authorization = request.headers.get("Authorization");
+      if (!authorization?.startsWith("Bearer ")) {
+        return json({ error: "Authentication required" }, 401);
+      }
+      const token = authorization.slice(7).trim();
+      if (!/^[a-f0-9]{64}$/.test(token)) {
+        return json({ error: "Invalid authentication token" }, 401);
+      }
+      if (!env.ZIVPN_SYNC_ENCRYPTION_KEY) {
+        return json({ error: "ZIVPN credential service is not configured" }, 503);
+      }
+
+      try {
+        const tokenHash = await sha256(token);
+        const now = Math.floor(Date.now() / 1000);
+        const session = await env.DB.prepare(
+          `SELECT s.id AS session_id, s.client_id, s.expires_at, s.revoked,
+                  c.username, c.active
+           FROM client_auth_sessions s
+           INNER JOIN clients c ON c.id = s.client_id
+           WHERE s.token_hash = ? LIMIT 1`
+        ).bind(tokenHash).first<{
+          session_id: string;
+          client_id: string;
+          expires_at: number;
+          revoked: number;
+          username: string;
+          active: number;
+        }>();
+
+        if (!session || session.revoked !== 0 || session.expires_at <= now) {
+          return json({ error: "Session expired or invalid" }, 401);
+        }
+        if (session.active !== 1) {
+          await env.DB.prepare(
+            "UPDATE client_auth_sessions SET revoked = 1 WHERE id = ?"
+          ).bind(session.session_id).run();
+          return json({ error: "Client account is disabled" }, 403);
+        }
+
+        const subscription = await env.DB.prepare(
+          `SELECT id FROM client_subscriptions
+           WHERE client_id = ? AND status = 'active'
+             AND starts_at <= ? AND expires_at > ?
+           ORDER BY created_at DESC LIMIT 1`
+        ).bind(session.client_id, now, now).first<{ id: string }>();
+
+        if (!subscription) {
+          await env.DB.prepare(
+            "UPDATE client_auth_sessions SET revoked = 1 WHERE id = ?"
+          ).bind(session.session_id).run();
+          return json({ error: "Subscription unavailable" }, 403);
+        }
+
+        const rows = await env.DB.prepare(
+          `SELECT id, provider, host, udp_port, udp_password_ciphertext, expires_at
+           FROM zivpn_servers
+           WHERE status = 'active' AND expires_at > ?
+           ORDER BY provider COLLATE NOCASE, host COLLATE NOCASE`
+        ).bind(now).all<{
+          id: string;
+          provider: string;
+          host: string;
+          udp_port: number;
+          udp_password_ciphertext: string;
+          expires_at: number;
+        }>();
+
+        const servers = await Promise.all((rows.results || []).map(async server => ({
+          id: server.id,
+          provider: server.provider,
+          host: server.host,
+          port: server.udp_port,
+          password: await decryptZivpnPassword(
+            server.udp_password_ciphertext,
+            env.ZIVPN_SYNC_ENCRYPTION_KEY!
+          ),
+          expires_at: server.expires_at,
+        })));
+
+        await env.DB.prepare(
+          "UPDATE client_auth_sessions SET last_seen_at = ? WHERE id = ? AND revoked = 0"
+        ).bind(now, session.session_id).run();
+
+        return json({
+          status: "ok",
+          generated_at: now,
+          count: servers.length,
+          servers,
+        });
+      } catch (error) {
+        console.error("CLIENT_ZIVPN_SERVERS_ERROR:", error);
+        return json({ error: "Unable to load ZIVPN servers" }, 503);
+      }
+    }
+
     // CLIENT LOGOUT - ANDROID
     if (
       request.method === "POST" &&
