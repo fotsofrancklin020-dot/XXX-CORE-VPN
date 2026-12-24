@@ -1,19 +1,3 @@
-data class ClientAuthAccount(
-    val username: String,
-    val planName: String,
-    val subscriptionExpiresAt: Long,
-    val quotaBytes: Long,
-    val sessionExpiresAt: Long
-)
-
-data class ZivpnServer(
-    val id: String,
-    val provider: String,
-    val host: String,
-    val port: Int,
-    val password: String,
-    val expiresAt: Long
-)
 package com.frankdev.xxxcorevpn
 
 import android.content.Context
@@ -40,6 +24,15 @@ data class ClientAuthAccount(
     val subscriptionExpiresAt: Long,
     val quotaBytes: Long,
     val sessionExpiresAt: Long
+)
+
+data class ZivpnServer(
+    val id: String,
+    val provider: String,
+    val host: String,
+    val port: Int,
+    val password: String,
+    val expiresAt: Long
 )
 
 class ClientAuthException(
