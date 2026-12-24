@@ -33,7 +33,6 @@ data class ZivpnServer(
     val port: Int,
     val portRange: String,
     val password: String,
-    val obfsPassword: String?,
     val expiresAt: Long
 )
 
@@ -211,7 +210,6 @@ object ClientAuthManager {
                 port = item.getInt("port"),
                 portRange = item.optString("port_range", item.getInt("port").toString()),
                 password = item.getString("password"),
-                obfsPassword = item.optString("obfs_password").takeIf { it.isNotBlank() },
                 expiresAt = item.getLong("expires_at")
             )
             require(server.id.isNotBlank() && server.provider.isNotBlank() &&
