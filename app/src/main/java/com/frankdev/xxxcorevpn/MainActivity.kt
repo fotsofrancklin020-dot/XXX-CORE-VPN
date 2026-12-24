@@ -1851,10 +1851,13 @@ class MainActivity : Activity() {
         require(server.port in 1..65535 && portEntries.isNotEmpty()) {
             "Port ou plage UDP invalide."
         }
+        val hasHopping = portEntries.any { it.contains(':') } || portEntries.size > 1
         val outbound = JSONObject().apply {
             put("type", "hysteria")
             put("server", server.host)
-            put("server_port", server.port)
+            // sing-box forbids combining server_port with server_ports.
+            // A port range/list must be configured exclusively through server_ports.
+            if (!hasHopping) put("server_port", server.port)
             put("auth_str", server.password)
             put("obfs", "zivpn")
             put("tls", JSONObject().apply {
@@ -1863,7 +1866,6 @@ class MainActivity : Activity() {
                 put("insecure", true)
             })
         }
-        val hasHopping = portEntries.any { it.contains(':') } || portEntries.size > 1
         if (hasHopping) {
             outbound.put("server_ports", JSONArray(portEntries))
             outbound.put("hop_interval", "30s")
