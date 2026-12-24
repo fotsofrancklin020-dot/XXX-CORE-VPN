@@ -158,3 +158,66 @@ test("private sync endpoint rejects incorrect sync token", async () => {
   }), runtime);
   assert.equal(response.status, 401);
 });
+
+
+test("admin ZIVPN key diagnostic rejects missing admin session", async () => {
+  const response = await worker.fetch(new Request("https://worker.test/admin/zivpn/encryption-key-status"), makeEnv());
+  assert.equal(response.status, 403);
+});
+
+test("admin ZIVPN key diagnostic validates a canonical 32-byte AES key without exposing it", async () => {
+  const runtime = makeEnv({
+    adminSession: { id: "admin-session-1" },
+  });
+  const adminToken = "b".repeat(64);
+  const adminHash = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(adminToken));
+  const adminHashHex = Array.from(new Uint8Array(adminHash)).map(byte => byte.toString(16).padStart(2, "0")).join("");
+  runtime.DB.adminSession = { id: "admin-session-1" };
+  runtime.DB.prepare = ((original) => function(sql) {
+    const statement = original.call(this, sql);
+    const originalFirst = statement.first;
+    statement.first = async function() {
+      if (sql.includes("FROM admin_sessions")) return runtime.DB.adminSession;
+      return originalFirst.call(this);
+    };
+    return statement;
+  })(runtime.DB.prepare);
+  const response = await worker.fetch(new Request("https://worker.test/admin/zivpn/encryption-key-status", {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  }), runtime);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(body, {
+    status: "valid",
+    configured: true,
+    base64_valid: true,
+    decoded_bytes: 32,
+    aes_256_gcm_importable: true,
+    reason: null,
+  });
+  assert.equal(JSON.stringify(body).includes(encryptionKey), false);
+  assert.equal(adminHashHex.length, 64);
+});
+
+test("admin ZIVPN key diagnostic reports invalid Base64 without returning secret", async () => {
+  const runtime = makeEnv({ adminSession: { id: "admin-session-1" } });
+  runtime.ZIVPN_SYNC_ENCRYPTION_KEY = "not-base64!";
+  const adminToken = "c".repeat(64);
+  runtime.DB.prepare = ((original) => function(sql) {
+    const statement = original.call(this, sql);
+    const originalFirst = statement.first;
+    statement.first = async function() {
+      if (sql.includes("FROM admin_sessions")) return runtime.DB.adminSession;
+      return originalFirst.call(this);
+    };
+    return statement;
+  })(runtime.DB.prepare);
+  const response = await worker.fetch(new Request("https://worker.test/admin/zivpn/encryption-key-status", {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  }), runtime);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.status, "invalid");
+  assert.equal(body.reason, "invalid_base64_format");
+  assert.equal(JSON.stringify(body).includes("not-base64!"), false);
+});
