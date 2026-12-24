@@ -1,7 +1,19 @@
 name: Cloudflare Worker Check
 
 on:
+  push:
+    branches:
+      - feature/zivpn-d1-sync-api
+    paths:
+      - "index.ts"
+      - "admin-panel/**"
+      - "migrations/**"
+      - "wrangler.jsonc"
+      - ".github/workflows/cloudflare-worker-check.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   check:
