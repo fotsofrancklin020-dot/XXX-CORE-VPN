@@ -2498,13 +2498,54 @@ if (
     }
 
     // ADMIN - MANUALLY MANAGED ZIVPN UDP SERVERS
+
+    if (url.pathname === "/client/app-settings" && request.method === "GET") {
+      try {
+        const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_display_settings WHERE setting_key IN (\"app_name\", \"app_version\")").all<{ setting_key: string; setting_value: string }>();
+        const values = Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value]));
+        return json({ status: "ok", app_name: values.app_name || "XXX-CORE VPN", app_version: values.app_version || "1.0.0" });
+      } catch (error) {
+        console.error("APP_DISPLAY_SETTINGS_ERROR:", error);
+        return json({ error: "Paramètres de version indisponibles." }, 503);
+      }
+    }
+
+    if (url.pathname === "/admin/app-settings" && request.method === "GET") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      try {
+        const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_display_settings WHERE setting_key IN (\"app_name\", \"app_version\")").all<{ setting_key: string; setting_value: string }>();
+        const values = Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value]));
+        return json({ status: "ok", app_name: values.app_name || "XXX-CORE VPN", app_version: values.app_version || "1.0.0" });
+      } catch {
+        return json({ error: "Paramètres de version indisponibles." }, 503);
+      }
+    }
+
+    if (url.pathname === "/admin/app-settings" && request.method === "PUT") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      let body: { app_name?: unknown; app_version?: unknown };
+      try { body = await request.json(); } catch { return json({ error: "JSON invalide." }, 400); }
+      const appName = typeof body.app_name === "string" ? body.app_name.trim() : "";
+      const appVersion = typeof body.app_version === "string" ? body.app_version.trim() : "";
+      if (!appName || appName.length > 60 || !appVersion || appVersion.length > 24 || !/^[0-9A-Za-z][0-9A-Za-z.+_-]*$/.test(appVersion)) return json({ error: "Nom ou numéro de version invalide." }, 400);
+      const now = Math.floor(Date.now() / 1000);
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO app_display_settings (setting_key, setting_value, updated_at) VALUES (\"app_name\", ?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at").bind(appName, now),
+        env.DB.prepare("INSERT INTO app_display_settings (setting_key, setting_value, updated_at) VALUES (\"app_version\", ?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at").bind(appVersion, now)
+      ]);
+      await logAdminAction(env, "APP_DISPLAY_VERSION_UPDATED", appName + " " + appVersion);
+      return json({ status: "updated", app_name: appName, app_version: appVersion });
+    }
+
     if (url.pathname === "/admin/zivpn/servers" && request.method === "GET") {
       const authError = await requireAdmin(request, env);
       if (authError) return authError;
       try {
         const now = Math.floor(Date.now() / 1000);
-        const result = await env.DB.prepare("SELECT id, provider, host, udp_port, udp_port_range, expires_at, status, created_at, updated_at FROM zivpn_servers ORDER BY created_at DESC").all<{
-          id: string; provider: string; host: string; udp_port: number; udp_port_range: string | null; expires_at: number; status: string; created_at: number; updated_at: number;
+        const result = await env.DB.prepare("SELECT id, provider, host, udp_port, udp_port_range, country_code, country_name, display_name, expires_at, status, created_at, updated_at FROM zivpn_servers ORDER BY created_at DESC").all<{
+          id: string; provider: string; host: string; udp_port: number; udp_port_range: string | null; country_code: string; country_name: string; display_name: string; expires_at: number; status: string; created_at: number; updated_at: number;
         }>();
         const servers = (result.results || []).map(server => ({ ...server, effective_status: server.status === "active" && server.expires_at <= now ? "expired" : server.status }));
         return json({ status: "ok", servers, total: servers.length });
