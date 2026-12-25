@@ -8,6 +8,7 @@ on:
       - feature/zivudp-public-free-access
     paths:
       - "index.ts"
+      - "tests/**"
       - "admin-panel/**"
       - "migrations/**"
       - "wrangler.jsonc"
