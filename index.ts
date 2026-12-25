@@ -1393,7 +1393,7 @@ if (
         }
 
         const subscription = await env.DB.prepare(
-          `SELECT id FROM client_subscriptions
+          `SELECT id, plan_name FROM client_subscriptions
            WHERE client_id = ? AND status = 'active'
              AND starts_at <= ? AND expires_at > ?
            ORDER BY created_at DESC LIMIT 1`
