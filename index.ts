@@ -1329,7 +1329,7 @@ if (
         }
 
         const rows = await env.DB.prepare(
-          "SELECT id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, expires_at FROM zivpn_servers WHERE status = 'active' AND expires_at > ? ORDER BY provider COLLATE NOCASE, host COLLATE NOCASE"
+          "SELECT id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, country_code, country_name, display_name, expires_at FROM zivpn_servers WHERE status = 'active' AND expires_at > ? ORDER BY provider COLLATE NOCASE, host COLLATE NOCASE"
         ).bind(now).all<{
           id: string;
           provider: string;
@@ -1337,6 +1337,7 @@ if (
           udp_port: number;
           udp_port_range: string | null;
           udp_password_ciphertext: string;
+          country_code: string; country_name: string; display_name: string;
           expires_at: number;
         }>();
 
@@ -1344,6 +1345,9 @@ if (
           id: server.id,
           provider: server.provider,
           host: server.host,
+          country_code: server.country_code,
+          country_name: server.country_name,
+          display_name: server.display_name,
           port: server.udp_port,
           port_range: server.udp_port_range || String(server.udp_port),
           password: await decryptZivpnPassword(
@@ -2560,7 +2564,7 @@ if (
       if (authError) return authError;
       if (!env.ZIVPN_SYNC_ENCRYPTION_KEY) return json({ error: "Clé de chiffrement ZIVPN non configurée." }, 503);
 
-      let body: { provider?: unknown; host?: unknown; udp_port?: unknown; udp_port_range?: unknown; udp_password?: unknown; duration_days?: unknown };
+      let body: { provider?: unknown; host?: unknown; udp_port?: unknown; udp_port_range?: unknown; udp_password?: unknown; duration_days?: unknown; country_code?: unknown; country_name?: unknown; display_name?: unknown };
       try {
         body = await request.json();
       } catch {
@@ -2568,6 +2572,9 @@ if (
       }
 
       const provider = typeof body.provider === "string" ? body.provider.trim() : "";
+      const countryCode = typeof body.country_code === "string" ? body.country_code.trim().toUpperCase() : "UN";
+      const countryName = typeof body.country_name === "string" ? body.country_name.trim() : "Pays non défini";
+      const displayName = typeof body.display_name === "string" ? body.display_name.trim() : provider;
       const host = typeof body.host === "string" ? body.host.trim() : "";
       const rawPortRange = typeof body.udp_port_range === "string" ? body.udp_port_range.trim() : "";
       const udpPortRange = rawPortRange || String(body.udp_port ?? "");
@@ -2583,6 +2590,7 @@ if (
       });
 
       if (!provider || provider.length > 100 || /[\u0000-\u001F\u007F]/.test(provider)) return json({ error: "Nom du fournisseur invalide (1 à 100 caractères)." }, 400);
+      if (!/^[A-Z]{2}$/.test(countryCode) || !countryName || countryName.length > 80 || displayName.length > 100) return json({ error: "Pays ou nom du serveur invalide." }, 400);
       if (!host || host.length > 253 || !/^[a-zA-Z0-9.-]+$/.test(host) || host.startsWith(".") || host.endsWith(".") || host.includes("..")) return json({ error: "Adresse IP ou nom d'hôte invalide." }, 400);
       if (!validPortRange || !Number.isInteger(udpPort) || udpPort < 1 || udpPort > 65535) return json({ error: "Port UDP ou plage invalide (ex. 5667 ou 6000-19999)." }, 400);
       if (typeof udpPassword !== "string" || !udpPassword.trim() || udpPassword.length > 128 || /[\u0000-\u001F\u007F]/.test(udpPassword)) return json({ error: "Mot de passe UDP invalide (1 à 128 caractères)." }, 400);
@@ -2595,15 +2603,15 @@ if (
         const expiresAt = now + durationDays * 86400;
 
         await env.DB.batch([
-          env.DB.prepare("INSERT INTO zivpn_servers (id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, expires_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)")
-            .bind(id, provider, host, udpPort, udpPortRange, encrypted, expiresAt, now, now),
+          env.DB.prepare("INSERT INTO zivpn_servers (id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, country_code, country_name, display_name, expires_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)")
+            .bind(id, provider, host, udpPort, udpPortRange, encrypted, countryCode, countryName, displayName, expiresAt, now, now),
           env.DB.prepare("INSERT INTO admin_logs (id, action, details, created_at) VALUES (?, ?, ?, ?)")
             .bind(crypto.randomUUID(), "ZIVPN_SERVER_CREATED", "UDP server created: provider=" + provider + "; host=" + host + "; ports=" + udpPortRange, now),
         ]);
 
         return json({
           status: "created",
-          server: { id, provider, host, udp_port: udpPort, udp_port_range: udpPortRange, expires_at: expiresAt, status: "active" },
+          server: { id, provider, host, udp_port: udpPort, udp_port_range: udpPortRange, country_code: countryCode, country_name: countryName, display_name: displayName, expires_at: expiresAt, status: "active" },
           message: "Serveur UDP enregistré. Le mot de passe est chiffré dans D1.",
         }, 201);
       } catch (error) {
