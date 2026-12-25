@@ -1325,7 +1325,7 @@ if (
               const subscription = await env.DB.prepare(
                 "SELECT plan_name FROM client_subscriptions WHERE client_id = ? AND status = 'active' AND starts_at <= ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1"
               ).bind(session.client_id, now, now).first<{ plan_name: string }>();
-              premiumAllowed = !!subscription && !/(^|[^a-z])(free|gratuit)([^a-z]|$)/i.test(subscription.plan_name || "");
+              premiumAllowed = !!subscription && /(^|[^a-z])(premium|pro|vip)([^a-z]|$)/i.test(subscription.plan_name || "");
             }
           }
         }
@@ -1408,7 +1408,7 @@ if (
 
         const rows = await env.DB.prepare(
           "SELECT id, provider, host, udp_port, udp_port_range, country_code, country_name, display_name, access_level, expires_at FROM zivpn_servers WHERE status = 'active' AND expires_at > ? AND (? = 1 OR access_level = 'FREE') ORDER BY provider COLLATE NOCASE, host COLLATE NOCASE"
-        ).bind(now, (typeof subscription.plan_name === "string" && subscription.plan_name.trim() !== "" && !/(^|[^a-z])(free|gratuit)([^a-z]|$)/i.test(subscription.plan_name)) ? 1 : 0).all<{
+        ).bind(now, (typeof subscription.plan_name === "string" && /(^|[^a-z])(premium|pro|vip)([^a-z]|$)/i.test(subscription.plan_name)) ? 1 : 0).all<{
           id: string; provider: string; host: string; udp_port: number; udp_port_range: string | null;
           country_code: string; country_name: string; display_name: string; access_level: string; expires_at: number;
         }>();
