@@ -1978,6 +1978,7 @@ class MainActivity : Activity() {
                     SecurePreferenceStore.putString(this, "imported_vmess_name",
                         "ZIVPN UDP · ${countryFlag(credentials.countryCode)} ${credentials.displayName.ifBlank { credentials.provider }} · ${credentials.countryName}")
                     getPreferences(MODE_PRIVATE).edit()
+                        .putString("zivpn_selected_server_id", credentials.id)
                         .putLong("zivpn_selected_expires_at", credentials.expiresAt)
                         .putBoolean("zivpn_selected_free_guest", credentials.accessLevel == "FREE").apply()
                     status.text = "Serveur ZIVPN sélectionné"
@@ -2570,6 +2571,9 @@ class MainActivity : Activity() {
                     FrankVpnService.EXTRA_CONFIG_EXPIRES_AT,
                     selectedExpiry
                 )
+                if (isZivpnOutbound) {
+                    putExtra(FrankVpnService.EXTRA_ZIVPN_SERVER_ID, prefs.getString("zivpn_selected_server_id", null))
+                }
                 putExtra(
                     FrankVpnService.EXTRA_PROFILE_NAME,
                     SecurePreferenceStore.getString(this@MainActivity, "imported_vmess_name", "Custom Profile")
