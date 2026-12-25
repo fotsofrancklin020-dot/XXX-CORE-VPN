@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/zivpn-d1-sync-api
+      - feature/zivudp-servers-flags-app-version
   pull_request:
     branches:
       - main

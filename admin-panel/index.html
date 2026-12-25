@@ -692,7 +692,9 @@
         </div>
         <p>Enregistre les paramètres UDP fournis par ton fournisseur SSH. Le mot de passe UDP est chiffré avant son stockage dans D1. Cette liste est distincte des comptes clients ZIVPN.</p>
         <form id="zivpnServerCreateForm" class="create">
-          <div class="field"><label for="zivpnServerProvider">Fournisseur</label><input id="zivpnServerProvider" required maxlength="100" placeholder="Nom du fournisseur"></div>
+          <div class="field"><label for="zivpnServerProvider">Nom du serveur / fournisseur</label><input id="zivpnServerProvider" required maxlength="100" placeholder="ZIVUDP Cameroun"></div>
+          <div class="field"><label for="zivpnServerCountry">Code pays ISO (ex. CM, FR)</label><input id="zivpnServerCountry" required maxlength="2" pattern="[A-Za-z]{2}" value="CM" placeholder="CM"></div>
+          <div class="field"><label for="zivpnServerCountryName">Pays</label><input id="zivpnServerCountryName" required maxlength="80" value="Cameroun" placeholder="Cameroun"></div>
           <div class="field"><label for="zivpnServerHost">Adresse IP / hôte</label><input id="zivpnServerHost" required maxlength="253" placeholder="38.250.116.74"></div>
           <div class="field"><label for="zivpnServerPort">Port(s) UDP</label><input id="zivpnServerPort" type="text" required maxlength="80" value="6000-19999" placeholder="6000-19999"></div>
           <div class="field"><label for="zivpnServerPassword">Mot de passe UDP</label><input id="zivpnServerPassword" type="password" required maxlength="128" autocomplete="new-password" placeholder="Mot de passe UDP"></div>
@@ -702,9 +704,20 @@
         <div id="zivpnServersMessage" class="notice" role="status"></div>
         <div id="zivpnKeyStatus" class="notice" role="status" aria-live="polite">État de la clé de chiffrement : non vérifié.</div>
         <div class="tablewrap"><table>
-          <thead><tr><th>Fournisseur</th><th>Adresse</th><th>Ports UDP</th><th>État</th><th>Expiration</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Serveur / Pays</th><th>Adresse</th><th>Ports UDP</th><th>État</th><th>Expiration</th><th>Actions</th></tr></thead>
           <tbody id="zivpnServersBody"><tr><td colspan="6" class="empty">Chargement des serveurs UDP…</td></tr></tbody>
         </table></div>
+      </section>
+
+      <section id="appDisplaySettingsPanel" class="panel" style="margin-top:20px">
+        <div class="toolbar"><div><div class="eyebrow">Identité de l'application</div><h2>Nom et version affichés</h2></div></div>
+        <p>Une seule identité active à la fois. Les nouvelles valeurs remplacent les précédentes.</p>
+        <form id="appDisplaySettingsForm" class="create">
+          <div class="field"><label for="appDisplayName">Nom de l'application</label><input id="appDisplayName" maxlength="60" required value="XXX-CORE VPN"></div>
+          <div class="field"><label for="appDisplayVersion">Numéro de version</label><input id="appDisplayVersion" maxlength="24" required pattern="[0-9A-Za-z][0-9A-Za-z.+_-]*" value="1.0.0"></div>
+          <button id="saveAppDisplaySettingsBtn" type="submit">Enregistrer le nom et la version</button>
+        </form>
+        <div id="appDisplaySettingsMessage" class="notice" role="status"></div>
       </section>
 
       <!-- DEMANDES D'INSCRIPTION -->
@@ -1876,13 +1889,16 @@
         }
         for (const server of result.servers) {
           const row = document.createElement("tr");
-          zivpnInfoCell(row, server.provider); zivpnInfoCell(row, server.host);
+          zivpnInfoCell(row, (server.country_code === "UN" ? "🏳️" : String.fromCodePoint(...server.country_code.toUpperCase().split("").map(c => 127397 + c.charCodeAt(0)))) + " " + (server.display_name || server.provider) + " · " + (server.country_name || "Pays non défini")); zivpnInfoCell(row, server.host);
           zivpnInfoCell(row, String(server.udp_port_range || server.udp_port));
           const status = zivpnInfoCell(row, server.effective_status);
           status.className = "status" + (server.effective_status === "active" ? "" : " off");
           zivpnInfoCell(row, formatDate(server.expires_at));
           const actions = document.createElement("td");
           const wrap = document.createElement("div"); wrap.className = "request-actions";
+          const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary";
+          edit.textContent = "Modifier"; edit.addEventListener("click", () => editZivpnServer(server));
+          wrap.append(edit);
           const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "secondary";
           toggle.textContent = server.status === "active" ? "Suspendre" : "Activer";
           toggle.addEventListener("click", () => changeZivpnServerStatus(server));
@@ -1895,6 +1911,37 @@
       } catch (error) {
         const row = document.createElement("tr"); const cell = zivpnInfoCell(row, "Erreur : " + error.message);
         cell.colSpan = 6; body.append(row);
+      }
+    }
+
+    async function editZivpnServer(server) {
+      const provider = prompt("Nom du serveur / fournisseur :", server.display_name || server.provider);
+      if (provider === null) return;
+      const host = prompt("Adresse IP ou hôte :", server.host);
+      if (host === null) return;
+      const ports = prompt("Port(s) UDP :", String(server.udp_port_range || server.udp_port));
+      if (ports === null) return;
+      const countryCode = prompt("Code pays ISO à 2 lettres (CM, FR…):", server.country_code || "UN");
+      if (countryCode === null) return;
+      const countryName = prompt("Nom du pays :", server.country_name || "Pays non défini");
+      if (countryName === null) return;
+      const password = prompt("Nouveau mot de passe UDP (laisser vide pour conserver l'actuel) :", "");
+      if (password === null) return;
+      try {
+        await api("/admin/zivpn/servers/" + encodeURIComponent(server.id), {
+          method: "PATCH",
+          body: JSON.stringify({
+            provider: provider.trim(), display_name: provider.trim(), host: host.trim(),
+            udp_port_range: ports.trim(), country_code: countryCode.trim().toUpperCase(),
+            country_name: countryName.trim(), udp_password: password
+          })
+        });
+        $("zivpnServersMessage").textContent = "Configuration du serveur modifiée.";
+        $("zivpnServersMessage").classList.add("success");
+        await loadZivpnServers();
+      } catch (error) {
+        $("zivpnServersMessage").classList.remove("success");
+        $("zivpnServersMessage").textContent = error.message;
       }
     }
 
@@ -1933,7 +1980,7 @@
       $("zivpnServersMessage").classList.remove("success"); $("zivpnServersMessage").textContent = "";
       try {
         const result = await api("/admin/zivpn/servers", { method: "POST", body: JSON.stringify({
-          provider: $("zivpnServerProvider").value.trim(), host: $("zivpnServerHost").value.trim(),
+          provider: $("zivpnServerProvider").value.trim(), display_name: $("zivpnServerProvider").value.trim(), country_code: $("zivpnServerCountry").value.trim().toUpperCase(), country_name: $("zivpnServerCountryName").value.trim(), host: $("zivpnServerHost").value.trim(),
           udp_port_range: $("zivpnServerPort").value.trim(), udp_password: $("zivpnServerPassword").value,
 duration_days: Number($("zivpnServerDuration").value)
         }) });
@@ -1946,6 +1993,35 @@ duration_days: Number($("zivpnServerDuration").value)
       } finally { button.disabled = false; }
     });
     $("refreshZivpnServersBtn").addEventListener("click", loadZivpnServers);
+
+    async function loadAppDisplaySettings() {
+      try {
+        const settings = await api("/admin/app-settings");
+        $("appDisplayName").value = settings.app_name || "XXX-CORE VPN";
+        $("appDisplayVersion").value = settings.app_version || "1.0.0";
+      } catch (error) {
+        $("appDisplaySettingsMessage").textContent = error.message;
+      }
+    }
+
+    $("appDisplaySettingsForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const button = $("saveAppDisplaySettingsBtn");
+      button.disabled = true;
+      const message = $("appDisplaySettingsMessage");
+      message.classList.remove("success");
+      try {
+        const result = await api("/admin/app-settings", { method: "PUT", body: JSON.stringify({
+          app_name: $("appDisplayName").value.trim(),
+          app_version: $("appDisplayVersion").value.trim()
+        }) });
+        message.classList.add("success");
+        message.textContent = "Identité enregistrée : " + result.app_name + " · " + result.app_version;
+      } catch (error) {
+        message.textContent = error.message;
+      } finally { button.disabled = false; }
+    });
+    loadAppDisplaySettings();
 
     $("refreshZivpnBtn").addEventListener("click", loadZivpnAccounts);
     $("refreshZivpnServersBtn").addEventListener("click", loadZivpnServers);

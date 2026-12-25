@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/zivpn-d1-sync-api
+      - feature/zivudp-servers-flags-app-version
     paths:
       - "index.ts"
       - "admin-panel/**"
@@ -50,7 +51,9 @@ jobs:
           trap 'rm -f "$db_file"' EXIT
           sqlite3 "$db_file" < migrations/0008_zivpn_servers.sql
           sqlite3 "$db_file" < migrations/0009_zivpn_server_connection_fields.sql
-          sqlite3 "$db_file" "SELECT id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, expires_at FROM zivpn_servers LIMIT 0;"
+          sqlite3 "$db_file" < migrations/0010_zivudp_display_and_app_version.sql
+          sqlite3 "$db_file" "SELECT id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, country_code, country_name, display_name, expires_at FROM zivpn_servers LIMIT 0;"
+          sqlite3 "$db_file" "SELECT setting_key, setting_value FROM app_display_settings LIMIT 0;"
 
       - name: Validate Worker without deploying
         run: npx wrangler deploy --dry-run --config wrangler.jsonc

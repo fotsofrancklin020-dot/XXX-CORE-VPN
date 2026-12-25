@@ -1329,7 +1329,7 @@ if (
         }
 
         const rows = await env.DB.prepare(
-          "SELECT id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, expires_at FROM zivpn_servers WHERE status = 'active' AND expires_at > ? ORDER BY provider COLLATE NOCASE, host COLLATE NOCASE"
+          "SELECT id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, country_code, country_name, display_name, expires_at FROM zivpn_servers WHERE status = 'active' AND expires_at > ? ORDER BY provider COLLATE NOCASE, host COLLATE NOCASE"
         ).bind(now).all<{
           id: string;
           provider: string;
@@ -1337,6 +1337,7 @@ if (
           udp_port: number;
           udp_port_range: string | null;
           udp_password_ciphertext: string;
+          country_code: string; country_name: string; display_name: string;
           expires_at: number;
         }>();
 
@@ -1344,6 +1345,9 @@ if (
           id: server.id,
           provider: server.provider,
           host: server.host,
+          country_code: server.country_code,
+          country_name: server.country_name,
+          display_name: server.display_name,
           port: server.udp_port,
           port_range: server.udp_port_range || String(server.udp_port),
           password: await decryptZivpnPassword(
@@ -2498,13 +2502,54 @@ if (
     }
 
     // ADMIN - MANUALLY MANAGED ZIVPN UDP SERVERS
+
+    if (url.pathname === "/client/app-settings" && request.method === "GET") {
+      try {
+        const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_display_settings WHERE setting_key IN ('app_name', 'app_version')").all<{ setting_key: string; setting_value: string }>();
+        const values = Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value]));
+        return json({ status: "ok", app_name: values.app_name || "XXX-CORE VPN", app_version: values.app_version || "1.0.0" });
+      } catch (error) {
+        console.error("APP_DISPLAY_SETTINGS_ERROR:", error);
+        return json({ error: "Paramètres de version indisponibles." }, 503);
+      }
+    }
+
+    if (url.pathname === "/admin/app-settings" && request.method === "GET") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      try {
+        const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_display_settings WHERE setting_key IN (\"app_name\", \"app_version\")").all<{ setting_key: string; setting_value: string }>();
+        const values = Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value]));
+        return json({ status: "ok", app_name: values.app_name || "XXX-CORE VPN", app_version: values.app_version || "1.0.0" });
+      } catch {
+        return json({ error: "Paramètres de version indisponibles." }, 503);
+      }
+    }
+
+    if (url.pathname === "/admin/app-settings" && request.method === "PUT") {
+      const authError = await requireAdmin(request, env);
+      if (authError) return authError;
+      let body: { app_name?: unknown; app_version?: unknown };
+      try { body = await request.json(); } catch { return json({ error: "JSON invalide." }, 400); }
+      const appName = typeof body.app_name === "string" ? body.app_name.trim() : "";
+      const appVersion = typeof body.app_version === "string" ? body.app_version.trim() : "";
+      if (!appName || appName.length > 60 || !appVersion || appVersion.length > 24 || !/^[0-9A-Za-z][0-9A-Za-z.+_-]*$/.test(appVersion)) return json({ error: "Nom ou numéro de version invalide." }, 400);
+      const now = Math.floor(Date.now() / 1000);
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO app_display_settings (setting_key, setting_value, updated_at) VALUES (\"app_name\", ?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at").bind(appName, now),
+        env.DB.prepare("INSERT INTO app_display_settings (setting_key, setting_value, updated_at) VALUES (\"app_version\", ?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at").bind(appVersion, now)
+      ]);
+      await logAdminAction(env, "APP_DISPLAY_VERSION_UPDATED", appName + " " + appVersion);
+      return json({ status: "updated", app_name: appName, app_version: appVersion });
+    }
+
     if (url.pathname === "/admin/zivpn/servers" && request.method === "GET") {
       const authError = await requireAdmin(request, env);
       if (authError) return authError;
       try {
         const now = Math.floor(Date.now() / 1000);
-        const result = await env.DB.prepare("SELECT id, provider, host, udp_port, udp_port_range, expires_at, status, created_at, updated_at FROM zivpn_servers ORDER BY created_at DESC").all<{
-          id: string; provider: string; host: string; udp_port: number; udp_port_range: string | null; expires_at: number; status: string; created_at: number; updated_at: number;
+        const result = await env.DB.prepare("SELECT id, provider, host, udp_port, udp_port_range, country_code, country_name, display_name, expires_at, status, created_at, updated_at FROM zivpn_servers ORDER BY created_at DESC").all<{
+          id: string; provider: string; host: string; udp_port: number; udp_port_range: string | null; country_code: string; country_name: string; display_name: string; expires_at: number; status: string; created_at: number; updated_at: number;
         }>();
         const servers = (result.results || []).map(server => ({ ...server, effective_status: server.status === "active" && server.expires_at <= now ? "expired" : server.status }));
         return json({ status: "ok", servers, total: servers.length });
@@ -2519,7 +2564,7 @@ if (
       if (authError) return authError;
       if (!env.ZIVPN_SYNC_ENCRYPTION_KEY) return json({ error: "Clé de chiffrement ZIVPN non configurée." }, 503);
 
-      let body: { provider?: unknown; host?: unknown; udp_port?: unknown; udp_port_range?: unknown; udp_password?: unknown; duration_days?: unknown };
+      let body: { provider?: unknown; host?: unknown; udp_port?: unknown; udp_port_range?: unknown; udp_password?: unknown; duration_days?: unknown; country_code?: unknown; country_name?: unknown; display_name?: unknown };
       try {
         body = await request.json();
       } catch {
@@ -2527,6 +2572,9 @@ if (
       }
 
       const provider = typeof body.provider === "string" ? body.provider.trim() : "";
+      const countryCode = typeof body.country_code === "string" ? body.country_code.trim().toUpperCase() : "UN";
+      const countryName = typeof body.country_name === "string" ? body.country_name.trim() : "Pays non défini";
+      const displayName = typeof body.display_name === "string" ? body.display_name.trim() : provider;
       const host = typeof body.host === "string" ? body.host.trim() : "";
       const rawPortRange = typeof body.udp_port_range === "string" ? body.udp_port_range.trim() : "";
       const udpPortRange = rawPortRange || String(body.udp_port ?? "");
@@ -2542,6 +2590,7 @@ if (
       });
 
       if (!provider || provider.length > 100 || /[\u0000-\u001F\u007F]/.test(provider)) return json({ error: "Nom du fournisseur invalide (1 à 100 caractères)." }, 400);
+      if (!/^[A-Z]{2}$/.test(countryCode) || !countryName || countryName.length > 80 || displayName.length > 100) return json({ error: "Pays ou nom du serveur invalide." }, 400);
       if (!host || host.length > 253 || !/^[a-zA-Z0-9.-]+$/.test(host) || host.startsWith(".") || host.endsWith(".") || host.includes("..")) return json({ error: "Adresse IP ou nom d'hôte invalide." }, 400);
       if (!validPortRange || !Number.isInteger(udpPort) || udpPort < 1 || udpPort > 65535) return json({ error: "Port UDP ou plage invalide (ex. 5667 ou 6000-19999)." }, 400);
       if (typeof udpPassword !== "string" || !udpPassword.trim() || udpPassword.length > 128 || /[\u0000-\u001F\u007F]/.test(udpPassword)) return json({ error: "Mot de passe UDP invalide (1 à 128 caractères)." }, 400);
@@ -2554,15 +2603,15 @@ if (
         const expiresAt = now + durationDays * 86400;
 
         await env.DB.batch([
-          env.DB.prepare("INSERT INTO zivpn_servers (id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, expires_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)")
-            .bind(id, provider, host, udpPort, udpPortRange, encrypted, expiresAt, now, now),
+          env.DB.prepare("INSERT INTO zivpn_servers (id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, country_code, country_name, display_name, expires_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)")
+            .bind(id, provider, host, udpPort, udpPortRange, encrypted, countryCode, countryName, displayName, expiresAt, now, now),
           env.DB.prepare("INSERT INTO admin_logs (id, action, details, created_at) VALUES (?, ?, ?, ?)")
             .bind(crypto.randomUUID(), "ZIVPN_SERVER_CREATED", "UDP server created: provider=" + provider + "; host=" + host + "; ports=" + udpPortRange, now),
         ]);
 
         return json({
           status: "created",
-          server: { id, provider, host, udp_port: udpPort, udp_port_range: udpPortRange, expires_at: expiresAt, status: "active" },
+          server: { id, provider, host, udp_port: udpPort, udp_port_range: udpPortRange, country_code: countryCode, country_name: countryName, display_name: displayName, expires_at: expiresAt, status: "active" },
           message: "Serveur UDP enregistré. Le mot de passe est chiffré dans D1.",
         }, 201);
       } catch (error) {
@@ -2575,13 +2624,44 @@ if (
     if (zivpnServerMatch && request.method === "PATCH") {
       const authError = await requireAdmin(request, env);
       if (authError) return authError;
-      let body: { status?: unknown; duration_days?: unknown };
+      let body: { status?: unknown; duration_days?: unknown; provider?: unknown; display_name?: unknown; host?: unknown; udp_port_range?: unknown; country_code?: unknown; country_name?: unknown; udp_password?: unknown };
       try { body = await request.json(); } catch { return json({ error: "JSON invalide." }, 400); }
       const id = zivpnServerMatch[1];
       try {
         const server = await env.DB.prepare("SELECT id, host, expires_at FROM zivpn_servers WHERE id = ? LIMIT 1").bind(id).first<{ id: string; host: string; expires_at: number }>();
         if (!server) return json({ error: "Serveur UDP introuvable." }, 404);
         const now = Math.floor(Date.now() / 1000);
+        if (body.provider !== undefined || body.display_name !== undefined || body.host !== undefined || body.udp_port_range !== undefined || body.country_code !== undefined || body.country_name !== undefined || body.udp_password !== undefined) {
+          const provider = typeof body.provider === "string" ? body.provider.trim() : "";
+          const displayName = typeof body.display_name === "string" ? body.display_name.trim() : provider;
+          const host = typeof body.host === "string" ? body.host.trim() : "";
+          const portRange = typeof body.udp_port_range === "string" ? body.udp_port_range.trim() : "";
+          const countryCode = typeof body.country_code === "string" ? body.country_code.trim().toUpperCase() : "";
+          const countryName = typeof body.country_name === "string" ? body.country_name.trim() : "";
+          const validPorts = portRange.length > 0 && portRange.split(",").every(token => {
+            const parts = token.trim().split("-");
+            if (parts.length > 2 || parts.some(part => !/^\d{1,5}$/.test(part))) return false;
+            const first = Number(parts[0]); const last = Number(parts[1] ?? parts[0]);
+            return first >= 1 && first <= 65535 && last >= first && last <= 65535;
+          });
+          if (!provider || provider.length > 100 || !displayName || displayName.length > 100) return json({ error: "Nom du serveur invalide." }, 400);
+          if (!host || host.length > 253 || !/^[a-zA-Z0-9.-]+$/.test(host) || host.startsWith(".") || host.endsWith(".") || host.includes("..")) return json({ error: "Adresse IP ou hôte invalide." }, 400);
+          if (!validPorts) return json({ error: "Port ou plage UDP invalide." }, 400);
+          if (!/^[A-Z]{2}$/.test(countryCode) || !countryName || countryName.length > 80) return json({ error: "Pays invalide." }, 400);
+          const udpPort = Number(portRange.split(/[,-]/, 1)[0]);
+          const updates = ["provider = ?", "display_name = ?", "host = ?", "udp_port = ?", "udp_port_range = ?", "country_code = ?", "country_name = ?", "updated_at = ?"];
+          const values: unknown[] = [provider, displayName, host, udpPort, portRange, countryCode, countryName, now];
+          if (body.udp_password !== undefined && body.udp_password !== "") {
+            if (typeof body.udp_password !== "string" || body.udp_password.length > 128 || /[\u0000-\u001F\u007F]/.test(body.udp_password)) return json({ error: "Mot de passe UDP invalide." }, 400);
+            if (!env.ZIVPN_SYNC_ENCRYPTION_KEY) return json({ error: "Clé de chiffrement ZIVPN non configurée." }, 503);
+            updates.push("udp_password_ciphertext = ?");
+            values.push(await encryptZivpnPassword(body.udp_password, env.ZIVPN_SYNC_ENCRYPTION_KEY));
+          }
+          values.push(id);
+          await env.DB.prepare("UPDATE zivpn_servers SET " + updates.join(", ") + " WHERE id = ?").bind(...values).run();
+          await logAdminAction(env, "ZIVPN_SERVER_EDITED", "UDP server edited: " + host);
+          return json({ status: "updated", message: "Configuration du serveur modifiée." });
+        }
         if (body.status !== undefined) {
           if (body.status !== "active" && body.status !== "suspended" && body.status !== "disabled") return json({ error: "Statut invalide." }, 400);
           await env.DB.prepare("UPDATE zivpn_servers SET status = ?, updated_at = ? WHERE id = ?").bind(body.status, now, id).run();
