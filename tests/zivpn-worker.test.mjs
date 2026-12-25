@@ -173,6 +173,7 @@ test("anonymous visitor can fetch credentials for an active FREE server only at 
   assert.equal(body.server.password, "free-secret");
   assert.equal(body.server.host, "192.0.2.10");
   assert.equal(body.server.port, 6000);
+  assert.equal(body.server.port_range, "6000-6010");
 });
 
 test("anonymous visitor cannot fetch credentials for PREMIUM server", async () => {
