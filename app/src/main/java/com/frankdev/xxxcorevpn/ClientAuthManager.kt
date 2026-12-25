@@ -36,7 +36,8 @@ data class ZivpnServer(
     val expiresAt: Long,
     val countryCode: String = "UN",
     val countryName: String = "Pays non défini",
-    val displayName: String = ""
+    val displayName: String = "",
+    val accessLevel: String = "FREE"
 )
 
 class ClientAuthException(
@@ -209,36 +210,59 @@ object ClientAuthManager {
     }
 
     fun fetchZivpnServers(context: Context): List<ZivpnServer> {
-        val token = loadToken(context)
-            ?: throw ClientAuthException(401, "Connecte-toi pour accéder aux serveurs ZIVPN.")
-
-        val response = request("/client/zivpn/servers", JSONObject(), token)
-        require(response.optString("status") == "ok") {
-            "Réponse du catalogue ZIVPN invalide."
-        }
-        val rows = response.optJSONArray("servers")
-            ?: throw IllegalStateException("Catalogue ZIVPN absent.")
+        val connection = (URL(BASE_URL + "/public/zivpn/servers").openConnection() as HttpURLConnection)
+        val response = try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = CONNECT_TIMEOUT
+            connection.readTimeout = READ_TIMEOUT
+            connection.setRequestProperty("Accept", "application/json")
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val json = try { JSONObject(text) } catch (_: Exception) { JSONObject() }
+            if (code !in 200..299) throw ClientAuthException(code, json.optString("error", "Catalogue ZIVPN indisponible."))
+            json
+        } finally { connection.disconnect() }
+        require(response.optString("status") == "ok") { "Réponse du catalogue ZIVPN invalide." }
+        val rows = response.optJSONArray("servers") ?: throw IllegalStateException("Catalogue ZIVPN absent.")
         return (0 until rows.length()).map { index ->
             val item = rows.getJSONObject(index)
-            val server = ZivpnServer(
-                id = item.getString("id"),
-                provider = item.getString("provider"),
-                host = item.getString("host"),
-                port = item.getInt("port"),
-                portRange = item.optString("port_range", item.getInt("port").toString()),
-                password = item.getString("password"),
-                expiresAt = item.getLong("expires_at"),
+            ZivpnServer(
+                id = item.getString("id"), provider = item.getString("provider"),
+                host = "", port = 0,
+                portRange = "", password = "", expiresAt = item.getLong("expires_at"),
                 countryCode = item.optString("country_code", "UN"),
                 countryName = item.optString("country_name", "Pays non défini"),
-                displayName = item.optString("display_name", item.optString("provider"))
-            )
-            require(server.id.isNotBlank() && server.provider.isNotBlank() &&
-                server.host.isNotBlank() && server.port in 1..65535 &&
-                server.portRange.isNotBlank() && server.password.isNotBlank() &&
-                server.expiresAt > 0L) {
-                "Entrée serveur ZIVPN invalide."
+                displayName = item.optString("display_name", item.optString("provider")),
+                accessLevel = item.optString("access_level", "FREE")
+            ).also { server ->
+                require(server.id.isNotBlank() && server.provider.isNotBlank() &&
+                    server.accessLevel in setOf("FREE", "PREMIUM") && server.expiresAt > 0L) {
+                    "Entrée serveur ZIVPN invalide."
+                }
             }
-            server
+        }
+    }
+
+    fun fetchZivpnConnection(context: Context, serverId: String): ZivpnServer {
+        val token = loadToken(context)
+        val response = request("/public/zivpn/connect", JSONObject().put("server_id", serverId), token)
+        require(response.optString("status") == "ok") { "Réponse de connexion ZIVPN invalide." }
+        val item = response.optJSONObject("server") ?: throw IllegalStateException("Configuration ZIVPN absente.")
+        return ZivpnServer(
+            id = item.getString("id"), provider = item.getString("provider"),
+            host = item.getString("host"), port = item.getInt("port"),
+            portRange = item.optString("port_range", item.getInt("port").toString()),
+            password = item.getString("password"), expiresAt = item.getLong("expires_at"),
+            countryCode = item.optString("country_code", "UN"),
+            countryName = item.optString("country_name", "Pays non défini"),
+            displayName = item.optString("display_name", item.optString("provider")),
+            accessLevel = item.optString("access_level", "FREE")
+        ).also { server ->
+            require(server.password.isNotBlank() && server.host.isNotBlank() &&
+                server.port in 1..65535 && server.portRange.isNotBlank()) {
+                "Configuration du serveur ZIVPN invalide."
+            }
         }
     }
 

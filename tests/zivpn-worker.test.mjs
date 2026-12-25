@@ -34,6 +34,7 @@ class MockD1 {
       async first() {
         db.queries.push({ sql, values: this.values });
         if (sql.includes("FROM client_auth_sessions s")) return db.session;
+        if (sql.includes("FROM zivpn_servers WHERE id = ?")) return db.servers[0] || null;
         if (sql.includes("FROM client_subscriptions")) return db.subscription;
         if (sql.includes("FROM admin_sessions")) return db.adminSession;
         return null;
@@ -109,7 +110,7 @@ test("client catalogue rejects missing active subscription", async () => {
   assert.equal((await worker.fetch(clientRequest(), runtime)).status, 403);
 });
 
-test("client catalogue decrypts UDP password and returns no-store response", async () => {
+test("legacy authenticated client catalog returns metadata without UDP credentials", async () => {
   const runtime = makeEnv({
     session: { session_id: "s1", client_id: "c1", expires_at: now + 3600, revoked: 0, username: "client", active: 1 },
     subscription: { id: "sub1" },
@@ -124,12 +125,128 @@ test("client catalogue decrypts UDP password and returns no-store response", asy
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   assert.equal(body.count, 1);
-  assert.equal(body.servers[0].password, "test-zivpn-password");
-  assert.equal(body.servers[0].port_range, "6000-6010");
+  assert.equal("password" in body.servers[0], false);
+  assert.equal("host" in body.servers[0], false);
+  assert.equal("port_range" in body.servers[0], false);
   assert.equal(body.servers[0].country_code, "CM");
   assert.equal(body.servers[0].country_name, "Cameroun");
   assert.equal(body.servers[0].display_name, "ZIVUDP Cameroun");
   assert.ok(runtime.DB.queries.some(({ sql }) => sql.includes("status = 'active' AND expires_at > ?")));
+});
+
+
+test("public ZIVUDP catalog is readable without login and omits network credentials", async () => {
+  const runtime = makeEnv({ servers: [{
+    id: "123e4567-e89b-42d3-a456-426614174000", provider: "Public test", host: "192.0.2.10",
+    udp_port: 6000, udp_port_range: "6000-6010",
+    udp_password_ciphertext: "ciphertext-must-not-leak", country_code: "CM",
+    country_name: "Cameroun", display_name: "ZIVUDP Cameroun", access_level: "FREE",
+    expires_at: now + 86400, status: "active",
+  }] });
+  const response = await worker.fetch(new Request("https://worker.test/public/zivpn/servers"), runtime);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.count, 1);
+  assert.equal(body.servers[0].access_level, "FREE");
+  assert.equal(body.servers[0].country_code, "CM");
+  assert.equal("host" in body.servers[0], false);
+  assert.equal("port" in body.servers[0], false);
+  assert.equal("port_range" in body.servers[0], false);
+  assert.equal("password" in body.servers[0], false);
+  assert.equal(JSON.stringify(body).includes("192.0.2.10"), false);
+});
+
+test("anonymous visitor can fetch credentials for an active FREE server only at connect time", async () => {
+  const runtime = makeEnv({ servers: [{
+    id: "123e4567-e89b-42d3-a456-426614174000", provider: "Free test", host: "192.0.2.10",
+    udp_port: 6000, udp_port_range: "6000-6010",
+    udp_password_ciphertext: await encryptPassword("free-secret"), country_code: "CM",
+    country_name: "Cameroun", display_name: "ZIVUDP FREE", access_level: "FREE",
+    expires_at: now + 86400, status: "active",
+  }] });
+  const response = await worker.fetch(new Request("https://worker.test/public/zivpn/connect", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ server_id: "123e4567-e89b-42d3-a456-426614174000" }),
+  }), runtime);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.server.password, "free-secret");
+  assert.equal(body.server.host, "192.0.2.10");
+  assert.equal(body.server.port, 6000);
+  assert.equal(body.server.port_range, "6000-6010");
+});
+
+test("anonymous visitor cannot fetch credentials for PREMIUM server", async () => {
+  const runtime = makeEnv({ servers: [{
+    id: "123e4567-e89b-42d3-a456-426614174000", provider: "Premium test", host: "192.0.2.11",
+    udp_port: 6000, udp_port_range: "6000-6010",
+    udp_password_ciphertext: await encryptPassword("premium-secret"), country_code: "FR",
+    country_name: "France", display_name: "ZIVUDP PREMIUM", access_level: "PREMIUM",
+    expires_at: now + 86400, status: "active",
+  }] });
+  const response = await worker.fetch(new Request("https://worker.test/public/zivpn/connect", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ server_id: "123e4567-e89b-42d3-a456-426614174000" }),
+  }), runtime);
+  assert.equal(response.status, 403);
+});
+
+
+test("active PREMIUM subscriber can fetch credentials for PREMIUM server", async () => {
+  const digest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const tokenHash = Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, "0")).join("");
+  const runtime = makeEnv({
+    session: { session_id: "s-premium", client_id: "c-premium", expires_at: now + 3600, revoked: 0, active: 1 },
+    subscription: { id: "sub-premium", plan_name: "Premium" },
+    servers: [{
+      id: "123e4567-e89b-42d3-a456-426614174000", provider: "Premium test", host: "192.0.2.11",
+      udp_port: 6000, udp_port_range: "6000-6010",
+      udp_password_ciphertext: await encryptPassword("premium-secret"), country_code: "FR",
+      country_name: "France", display_name: "ZIVUDP PREMIUM", access_level: "PREMIUM",
+      expires_at: now + 86400, status: "active",
+    }],
+  });
+  const originalPrepare = runtime.DB.prepare.bind(runtime.DB);
+  runtime.DB.prepare = (sql) => {
+    const statement = originalPrepare(sql);
+    const originalFirst = statement.first.bind(statement);
+    statement.first = async () => {
+      if (sql.includes("FROM client_auth_sessions s")) return {
+        session_id: "s-premium", client_id: "c-premium", expires_at: now + 3600, revoked: 0, active: 1,
+      };
+      if (sql.includes("FROM client_subscriptions")) return { id: "sub-premium", plan_name: "Premium" };
+      return originalFirst();
+    };
+    return statement;
+  };
+  const response = await worker.fetch(new Request("https://worker.test/public/zivpn/connect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ server_id: "123e4567-e89b-42d3-a456-426614174000" }),
+  }), runtime);
+  const body = await response.json();
+  assert.equal(tokenHash.length, 64);
+  assert.equal(response.status, 200);
+  assert.equal(body.server.password, "premium-secret");
+});
+
+test("active FREE subscriber cannot fetch credentials for PREMIUM server", async () => {
+  const runtime = makeEnv({
+    session: { session_id: "s-free", client_id: "c-free", expires_at: now + 3600, revoked: 0, active: 1 },
+    subscription: { id: "sub-free", plan_name: "FREE" },
+    servers: [{
+      id: "123e4567-e89b-42d3-a456-426614174000", provider: "Premium test", host: "192.0.2.11",
+      udp_port: 6000, udp_port_range: "6000-6010",
+      udp_password_ciphertext: await encryptPassword("premium-secret"), country_code: "FR",
+      country_name: "France", display_name: "ZIVUDP PREMIUM", access_level: "PREMIUM",
+      expires_at: now + 86400, status: "active",
+    }],
+  });
+  const response = await worker.fetch(new Request("https://worker.test/public/zivpn/connect", {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ server_id: "123e4567-e89b-42d3-a456-426614174000" }),
+  }), runtime);
+  assert.equal(response.status, 403);
 });
 
 test("admin catalogue requires configured admin secret", async () => {

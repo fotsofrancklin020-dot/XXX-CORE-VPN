@@ -1905,99 +1905,88 @@ class MainActivity : Activity() {
     }
 
     private fun showZivpnCatalogDialog() {
-        if (!ClientAuthManager.hasStoredToken(this)) {
-            AlertDialog.Builder(this)
-                .setTitle("SERVEURS ZIVPN UDP")
-                .setMessage("Connecte-toi à ton compte XXX-CORE VPN avec un abonnement actif pour consulter le catalogue.")
-                .setPositiveButton("FERMER", null)
-                .show()
-            return
-        }
-
-        val loading = AlertDialog.Builder(this)
-            .setTitle("SERVEURS ZIVPN UDP")
-            .setMessage("Chargement sécurisé du catalogue…")
-            .setNegativeButton("ANNULER", null)
-            .create()
+        val loading = AlertDialog.Builder(this).setTitle("SERVEURS ZIVPN UDP")
+            .setMessage("Chargement du catalogue public…").setNegativeButton("ANNULER", null).create()
         loading.show()
-
         Thread({
-            val result = try {
-                Pair(ClientAuthManager.fetchZivpnServers(applicationContext), null)
-            } catch (error: Exception) {
-                Pair(emptyList<ZivpnServer>(), error.message ?: "Erreur de chargement.")
-            }
+            val result = try { Pair(ClientAuthManager.fetchZivpnServers(applicationContext), null) }
+            catch (error: Exception) { Pair(emptyList<ZivpnServer>(), error.message ?: "Erreur de chargement.") }
             runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                if (!loading.isShowing) return@runOnUiThread
+                if (isFinishing || isDestroyed || !loading.isShowing) return@runOnUiThread
                 loading.dismiss()
                 val servers = result.first
                 val error = result.second
                 if (error != null) {
-                    AlertDialog.Builder(this)
-                        .setTitle("CATALOGUE INDISPONIBLE")
-                        .setMessage(error)
-                        .setPositiveButton("FERMER", null)
-                        .show()
+                    AlertDialog.Builder(this).setTitle("CATALOGUE INDISPONIBLE").setMessage(error).setPositiveButton("FERMER", null).show()
                     return@runOnUiThread
                 }
                 if (servers.isEmpty()) {
-                    AlertDialog.Builder(this)
-                        .setTitle("SERVEURS ZIVPN UDP")
-                        .setMessage("Aucun serveur actif et non expiré n'est disponible pour le moment.")
-                        .setPositiveButton("FERMER", null)
-                        .show()
+                    AlertDialog.Builder(this).setTitle("SERVEURS ZIVPN UDP").setMessage("Aucun serveur actif et non expiré n'est disponible.")
+                        .setPositiveButton("FERMER", null).show()
                     return@runOnUiThread
                 }
                 val formatter = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
                 val labels = servers.map { server ->
-                    "${countryFlag(server.countryCode)} ${server.displayName.ifBlank { server.provider }} · ${server.countryName}\n${server.host}:${server.portRange}\nExpire le ${formatter.format(Date(server.expiresAt * 1000L))}"
+                    val level = if (server.accessLevel == "PREMIUM") "PREMIUM" else "FREE"
+                    "${countryFlag(server.countryCode)} ${server.displayName.ifBlank { server.provider }} · ${server.countryName} · $level\nExpire le ${formatter.format(Date(server.expiresAt * 1000L))}"
                 }.toTypedArray()
-                AlertDialog.Builder(this)
-                    .setTitle("SERVEURS ZIVPN UDP · ${servers.size}")
+                AlertDialog.Builder(this).setTitle("SERVEURS ZIVPN UDP · ${servers.size}")
                     .setItems(labels) { _, which ->
                         val server = servers[which]
-                        AlertDialog.Builder(this)
+                        val isPremium = server.accessLevel == "PREMIUM"
+                        val hasAccount = ClientAuthManager.hasStoredToken(this)
+                        val message = buildString {
+                            append("Pays : ${server.countryName}\n")
+                            append("Accès : ${server.accessLevel}\n")
+                            append("Hôte et identifiants : masqués jusqu'à la connexion.\n")
+                            append("Protocole : Hysteria v1 / ZIVPN\n")
+                            append("Expiration : ${formatter.format(Date(server.expiresAt * 1000L))}\n\n")
+                            if (isPremium && !hasAccount) append("Ce serveur nécessite un compte PREMIUM.")
+                            else if (!isPremium) append("Connexion directe gratuite, sans inscription.")
+                            else append("Ton abonnement sera vérifié avant la connexion.")
+                        }
+                        val dialog = AlertDialog.Builder(this)
                             .setTitle("${countryFlag(server.countryCode)} ${server.displayName.ifBlank { server.provider }}")
-                            .setMessage(
-                                "Pays : ${server.countryName}\nHôte : ${server.host}\nPlage UDP : ${server.portRange}\n" +
-                                    "Protocole : Hysteria v1 / ZIVPN\n" +
-                                    "Expiration : ${formatter.format(Date(server.expiresAt * 1000L))}\n\n" +
-                                    "Le mot de passe sera transmis au moteur de façon sécurisée. Le certificat auto-signé standard ZIVPN sera accepté."
-                            )
-                            .setNegativeButton("ANNULER", null)
+                            .setMessage(message).setNegativeButton("ANNULER", null)
                             .setPositiveButton("SE CONNECTER") { _, _ ->
-                                try {
-                                    val outbound = buildZivpnOutbound(server)
-                                    SecurePreferenceStore.putString(
-                                        this,
-                                        "imported_vmess_outbound",
-                                        outbound.toString()
-                                    )
-                                    SecurePreferenceStore.putString(
-                                        this,
-                                        "imported_vmess_name",
-                                        "ZIVPN UDP · ${countryFlag(server.countryCode)} ${server.displayName.ifBlank { server.provider }} · ${server.countryName}"
-                                    )
-                                    getPreferences(MODE_PRIVATE).edit()
-                                        .putLong("zivpn_selected_expires_at", server.expiresAt)
-                                        .apply()
-                                    status.text = "Serveur ZIVPN sélectionné"
-                                    verifyAccessAndPrepareVpn()
-                                } catch (error: Exception) {
-                                    Toast.makeText(
-                                        this,
-                                        "Impossible de préparer ZIVPN : ${error.message ?: "erreur inconnue"}",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }
-                            .show()
-                    }
-                    .setNegativeButton("FERMER", null)
-                    .show()
+                                if (isPremium && !hasAccount) Toast.makeText(this, "Connecte-toi avec un compte PREMIUM pour utiliser ce serveur.", Toast.LENGTH_LONG).show()
+                                else fetchZivpnCredentialsAndConnect(server)
+                            }.create()
+                        dialog.show()
+                        if (isPremium && !hasAccount) dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                    }.setNegativeButton("FERMER", null).show()
             }
-        }).start()
+        }, "xxx-core-zivpn-catalog").start()
+    }
+
+    private fun fetchZivpnCredentialsAndConnect(server: ZivpnServer) {
+        status.text = "Vérification de l'accès au serveur ZIVPN…"
+        Thread({
+            val result = try { Pair(ClientAuthManager.fetchZivpnConnection(applicationContext, server.id), null) }
+            catch (error: Exception) { Pair(null, error.message ?: "Connexion refusée.") }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val credentials = result.first
+                if (credentials == null) {
+                    status.text = "Accès au serveur refusé"
+                    Toast.makeText(this, result.second ?: "Connexion refusée.", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                try {
+                    val outbound = buildZivpnOutbound(credentials)
+                    SecurePreferenceStore.putString(this, "imported_vmess_outbound", outbound.toString())
+                    SecurePreferenceStore.putString(this, "imported_vmess_name",
+                        "ZIVPN UDP · ${countryFlag(credentials.countryCode)} ${credentials.displayName.ifBlank { credentials.provider }} · ${credentials.countryName}")
+                    getPreferences(MODE_PRIVATE).edit()
+                        .putLong("zivpn_selected_expires_at", credentials.expiresAt)
+                        .putBoolean("zivpn_selected_free_guest", credentials.accessLevel == "FREE").apply()
+                    status.text = "Serveur ZIVPN sélectionné"
+                    verifyAccessAndPrepareVpn()
+                } catch (error: Exception) {
+                    Toast.makeText(this, "Impossible de préparer ZIVPN : ${error.message ?: "erreur inconnue"}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "xxx-core-zivpn-connect").start()
     }
 
     private fun confirmClientLogout() {
@@ -2465,8 +2454,18 @@ class MainActivity : Activity() {
      */
     private fun verifyAccessAndPrepareVpn() {
         val isAdmin = intent.getBooleanExtra("from_admin", false)
-        val isFree = getSharedPreferences("xxx_core_access", MODE_PRIVATE)
-            .getBoolean("free_mode", false)
+        val selectedRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
+        val isSelectedZivpn = try {
+            !selectedRaw.isNullOrBlank() &&
+                JSONObject(selectedRaw).optString("type") == "hysteria" &&
+                JSONObject(selectedRaw).optString("obfs") == "zivpn"
+        } catch (_: Exception) { false }
+        val isFree = if (isSelectedZivpn) {
+            getPreferences(MODE_PRIVATE).getBoolean("zivpn_selected_free_guest", false)
+        } else {
+            getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+                .getBoolean("free_mode", false)
+        }
 
         fun prepareVpn() {
             if (isFinishing || isDestroyed) return
@@ -2582,9 +2581,11 @@ class MainActivity : Activity() {
                 )
                 putExtra(
                     FrankVpnService.EXTRA_FREE_ACCESS,
-                    getSharedPreferences("xxx_core_access", MODE_PRIVATE)
-                        .getBoolean("free_mode", false) &&
-                        !intent.getBooleanExtra("from_admin", false)
+                    (if (selectedOutbound.optString("type") == "hysteria" && selectedOutbound.optString("obfs") == "zivpn") {
+                        getPreferences(MODE_PRIVATE).getBoolean("zivpn_selected_free_guest", false)
+                    } else {
+                        getSharedPreferences("xxx_core_access", MODE_PRIVATE).getBoolean("free_mode", false)
+                    }) && !intent.getBooleanExtra("from_admin", false)
                 )
             }
 
