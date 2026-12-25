@@ -2624,13 +2624,44 @@ if (
     if (zivpnServerMatch && request.method === "PATCH") {
       const authError = await requireAdmin(request, env);
       if (authError) return authError;
-      let body: { status?: unknown; duration_days?: unknown };
+      let body: { status?: unknown; duration_days?: unknown; provider?: unknown; display_name?: unknown; host?: unknown; udp_port_range?: unknown; country_code?: unknown; country_name?: unknown; udp_password?: unknown };
       try { body = await request.json(); } catch { return json({ error: "JSON invalide." }, 400); }
       const id = zivpnServerMatch[1];
       try {
         const server = await env.DB.prepare("SELECT id, host, expires_at FROM zivpn_servers WHERE id = ? LIMIT 1").bind(id).first<{ id: string; host: string; expires_at: number }>();
         if (!server) return json({ error: "Serveur UDP introuvable." }, 404);
         const now = Math.floor(Date.now() / 1000);
+        if (body.provider !== undefined || body.display_name !== undefined || body.host !== undefined || body.udp_port_range !== undefined || body.country_code !== undefined || body.country_name !== undefined || body.udp_password !== undefined) {
+          const provider = typeof body.provider === "string" ? body.provider.trim() : "";
+          const displayName = typeof body.display_name === "string" ? body.display_name.trim() : provider;
+          const host = typeof body.host === "string" ? body.host.trim() : "";
+          const portRange = typeof body.udp_port_range === "string" ? body.udp_port_range.trim() : "";
+          const countryCode = typeof body.country_code === "string" ? body.country_code.trim().toUpperCase() : "";
+          const countryName = typeof body.country_name === "string" ? body.country_name.trim() : "";
+          const validPorts = portRange.length > 0 && portRange.split(",").every(token => {
+            const parts = token.trim().split("-");
+            if (parts.length > 2 || parts.some(part => !/^\\d{1,5}$/.test(part))) return false;
+            const first = Number(parts[0]); const last = Number(parts[1] ?? parts[0]);
+            return first >= 1 && first <= 65535 && last >= first && last <= 65535;
+          });
+          if (!provider || provider.length > 100 || !displayName || displayName.length > 100) return json({ error: "Nom du serveur invalide." }, 400);
+          if (!host || host.length > 253 || !/^[a-zA-Z0-9.-]+$/.test(host) || host.startsWith(".") || host.endsWith(".") || host.includes("..")) return json({ error: "Adresse IP ou hôte invalide." }, 400);
+          if (!validPorts) return json({ error: "Port ou plage UDP invalide." }, 400);
+          if (!/^[A-Z]{2}$/.test(countryCode) || !countryName || countryName.length > 80) return json({ error: "Pays invalide." }, 400);
+          const udpPort = Number(portRange.split(/[,-]/, 1)[0]);
+          const updates = ["provider = ?", "display_name = ?", "host = ?", "udp_port = ?", "udp_port_range = ?", "country_code = ?", "country_name = ?", "updated_at = ?"];
+          const values: unknown[] = [provider, displayName, host, udpPort, portRange, countryCode, countryName, now];
+          if (body.udp_password !== undefined && body.udp_password !== "") {
+            if (typeof body.udp_password !== "string" || body.udp_password.length > 128 || /[\\u0000-\\u001F\\u007F]/.test(body.udp_password)) return json({ error: "Mot de passe UDP invalide." }, 400);
+            if (!env.ZIVPN_SYNC_ENCRYPTION_KEY) return json({ error: "Clé de chiffrement ZIVPN non configurée." }, 503);
+            updates.push("udp_password_ciphertext = ?");
+            values.push(await encryptZivpnPassword(body.udp_password, env.ZIVPN_SYNC_ENCRYPTION_KEY));
+          }
+          values.push(id);
+          await env.DB.prepare("UPDATE zivpn_servers SET " + updates.join(", ") + " WHERE id = ?").bind(...values).run();
+          await logAdminAction(env, "ZIVPN_SERVER_EDITED", "UDP server edited: " + host);
+          return json({ status: "updated", message: "Configuration du serveur modifiée." });
+        }
         if (body.status !== undefined) {
           if (body.status !== "active" && body.status !== "suspended" && body.status !== "disabled") return json({ error: "Statut invalide." }, 400);
           await env.DB.prepare("UPDATE zivpn_servers SET status = ?, updated_at = ? WHERE id = ?").bind(body.status, now, id).run();
