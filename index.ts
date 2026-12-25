@@ -1281,8 +1281,7 @@ if (
           display_name: string; access_level: string; expires_at: number;
         }>();
         const servers = (result.results || []).map(server => ({
-          id: server.id, provider: server.provider, host: server.host,
-          port: server.udp_port, port_range: server.udp_port_range || String(server.udp_port),
+          id: server.id, provider: server.provider,
           country_code: server.country_code, country_name: server.country_name,
           display_name: server.display_name, access_level: server.access_level,
           expires_at: server.expires_at,
