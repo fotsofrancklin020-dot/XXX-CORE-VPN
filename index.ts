@@ -2505,7 +2505,7 @@ if (
 
     if (url.pathname === "/client/app-settings" && request.method === "GET") {
       try {
-        const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_display_settings WHERE setting_key IN (\"app_name\", \"app_version\")").all<{ setting_key: string; setting_value: string }>();
+        const rows = await env.DB.prepare("SELECT setting_key, setting_value FROM app_display_settings WHERE setting_key IN ('app_name', 'app_version')").all<{ setting_key: string; setting_value: string }>();
         const values = Object.fromEntries((rows.results || []).map(row => [row.setting_key, row.setting_value]));
         return json({ status: "ok", app_name: values.app_name || "XXX-CORE VPN", app_version: values.app_version || "1.0.0" });
       } catch (error) {
@@ -2640,7 +2640,7 @@ if (
           const countryName = typeof body.country_name === "string" ? body.country_name.trim() : "";
           const validPorts = portRange.length > 0 && portRange.split(",").every(token => {
             const parts = token.trim().split("-");
-            if (parts.length > 2 || parts.some(part => !/^\\d{1,5}$/.test(part))) return false;
+            if (parts.length > 2 || parts.some(part => !/^\d{1,5}$/.test(part))) return false;
             const first = Number(parts[0]); const last = Number(parts[1] ?? parts[0]);
             return first >= 1 && first <= 65535 && last >= first && last <= 65535;
           });
@@ -2652,7 +2652,7 @@ if (
           const updates = ["provider = ?", "display_name = ?", "host = ?", "udp_port = ?", "udp_port_range = ?", "country_code = ?", "country_name = ?", "updated_at = ?"];
           const values: unknown[] = [provider, displayName, host, udpPort, portRange, countryCode, countryName, now];
           if (body.udp_password !== undefined && body.udp_password !== "") {
-            if (typeof body.udp_password !== "string" || body.udp_password.length > 128 || /[\\u0000-\\u001F\\u007F]/.test(body.udp_password)) return json({ error: "Mot de passe UDP invalide." }, 400);
+            if (typeof body.udp_password !== "string" || body.udp_password.length > 128 || /[\u0000-\u001F\u007F]/.test(body.udp_password)) return json({ error: "Mot de passe UDP invalide." }, 400);
             if (!env.ZIVPN_SYNC_ENCRYPTION_KEY) return json({ error: "Clé de chiffrement ZIVPN non configurée." }, 503);
             updates.push("udp_password_ciphertext = ?");
             values.push(await encryptZivpnPassword(body.udp_password, env.ZIVPN_SYNC_ENCRYPTION_KEY));
