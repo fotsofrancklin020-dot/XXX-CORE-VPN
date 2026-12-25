@@ -1436,6 +1436,37 @@ if (
       }
     }
 
+    // Client-reported ZIVUDP traffic. Totals represent XXX-CORE VPN clients only.
+    if (request.method === "POST" && url.pathname === "/client/zivpn/traffic") {
+      let body: { server_id?: unknown; device_id?: unknown; session_id?: unknown; upload_bytes?: unknown; download_bytes?: unknown };
+      try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+      const serverId = typeof body.server_id === "string" ? body.server_id.trim() : "";
+      const deviceId = typeof body.device_id === "string" ? body.device_id.trim() : "";
+      const sessionId = typeof body.session_id === "string" ? body.session_id.trim() : "";
+      const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!uuid.test(serverId) || !uuid.test(deviceId) || !uuid.test(sessionId)) return json({ error: "Invalid identifiers" }, 400);
+      if (!Number.isSafeInteger(body.upload_bytes) || (body.upload_bytes as number) < 0 || !Number.isSafeInteger(body.download_bytes) || (body.download_bytes as number) < 0) return json({ error: "Invalid counters" }, 400);
+      try {
+        const rate = await checkIpRateLimit(env, request, "zivpn-traffic", 120, 60);
+        if (!rate.allowed) return json({ error: "Rate limit exceeded", retry_after: rate.retryAfter }, 429);
+        const now = Math.floor(Date.now() / 1000);
+        const server = await env.DB.prepare("SELECT id, access_level FROM zivpn_servers WHERE id = ? AND status = 'active' AND expires_at > ? LIMIT 1").bind(serverId, now).first();
+        if (!server) return json({ error: "ZIVUDP server unavailable" }, 404);
+        if (server.access_level === "PREMIUM") {
+          const auth = request.headers.get("Authorization") || "";
+          const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+          if (!/^[a-f0-9]{64}$/.test(token)) return json({ error: "Premium authentication required" }, 401);
+          const tokenHash = await sha256(token);
+          const clientSession = await env.DB.prepare("SELECT s.id AS session_id, s.client_id, s.expires_at, s.revoked, c.active FROM client_auth_sessions s INNER JOIN clients c ON c.id = s.client_id WHERE s.token_hash = ? LIMIT 1").bind(tokenHash).first();
+          if (!clientSession || clientSession.revoked !== 0 || clientSession.expires_at <= now || clientSession.active !== 1) return json({ error: "Invalid client session" }, 401);
+          const subscription = await env.DB.prepare("SELECT plan_name FROM client_subscriptions WHERE client_id = ? AND status = 'active' AND starts_at <= ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1").bind(clientSession.client_id, now, now).first();
+          if (!subscription || !/(^|[^a-z])(premium|pro|vip)([^a-z]|$)/i.test(subscription.plan_name || "")) return json({ error: "Premium subscription required" }, 403);
+        }
+        await env.DB.prepare("INSERT INTO zivpn_traffic_sessions (server_id, device_id, session_id, upload_bytes, download_bytes, last_seen_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(server_id, device_id, session_id) DO UPDATE SET upload_bytes = MAX(zivpn_traffic_sessions.upload_bytes, excluded.upload_bytes), download_bytes = MAX(zivpn_traffic_sessions.download_bytes, excluded.download_bytes), last_seen_at = MAX(zivpn_traffic_sessions.last_seen_at, excluded.last_seen_at)").bind(serverId, deviceId, sessionId, body.upload_bytes, body.download_bytes, now).run();
+        const totals = await env.DB.prepare("SELECT upload_bytes, download_bytes, last_metrics_at FROM zivpn_servers WHERE id = ? LIMIT 1").bind(serverId).first();
+        return json({ status: "recorded", source: "xxxcore_client_reports", server_id: serverId, server_upload_bytes: totals?.upload_bytes ?? 0, server_download_bytes: totals?.download_bytes ?? 0, last_metrics_at: totals?.last_metrics_at ?? now });
+      } catch (error) { console.error("ZIVPN_CLIENT_TRAFFIC_ERROR:", error); return json({ error: "Traffic report failed" }, 503); }
+    }
     // CLIENT LOGOUT - ANDROID
     if (
       request.method === "POST" &&
