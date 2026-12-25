@@ -116,7 +116,7 @@ test("client catalogue decrypts UDP password and returns no-store response", asy
     servers: [{
       id: "server1", provider: "Test provider", host: "192.0.2.10", udp_port: 6000,
       udp_port_range: "6000-6010", udp_password_ciphertext: await encryptPassword("test-zivpn-password"),
-      expires_at: now + 86400,
+      country_code: "CM", country_name: "Cameroun", display_name: "ZIVUDP Cameroun", expires_at: now + 86400,
     }],
   });
   const response = await worker.fetch(clientRequest(), runtime);
@@ -126,6 +126,9 @@ test("client catalogue decrypts UDP password and returns no-store response", asy
   assert.equal(body.count, 1);
   assert.equal(body.servers[0].password, "test-zivpn-password");
   assert.equal(body.servers[0].port_range, "6000-6010");
+  assert.equal(body.servers[0].country_code, "CM");
+  assert.equal(body.servers[0].country_name, "Cameroun");
+  assert.equal(body.servers[0].display_name, "ZIVUDP Cameroun");
   assert.ok(runtime.DB.queries.some(({ sql }) => sql.includes("status = 'active' AND expires_at > ?")));
 });
 
@@ -220,4 +223,12 @@ test("admin ZIVPN key diagnostic reports invalid Base64 without returning secret
   assert.equal(body.status, "invalid");
   assert.equal(body.reason, "invalid_base64_format");
   assert.equal(JSON.stringify(body).includes("not-base64!"), false);
+});
+
+test("public app display settings returns safe defaults when no values are stored", async () => {
+  const response = await worker.fetch(new Request("https://worker.test/client/app-settings"), makeEnv());
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.app_name, "XXX-CORE VPN");
+  assert.equal(body.app_version, "1.0.0");
 });
