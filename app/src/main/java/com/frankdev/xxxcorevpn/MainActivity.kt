@@ -2455,7 +2455,8 @@ class MainActivity : Activity() {
     private fun verifyAccessAndPrepareVpn() {
         val isAdmin = intent.getBooleanExtra("from_admin", false)
         val isFree = getSharedPreferences("xxx_core_access", MODE_PRIVATE)
-            .getBoolean("free_mode", false)
+            .getBoolean("free_mode", false) ||
+            getPreferences(MODE_PRIVATE).getBoolean("zivpn_selected_free_guest", false)
 
         fun prepareVpn() {
             if (isFinishing || isDestroyed) return
@@ -2571,8 +2572,9 @@ class MainActivity : Activity() {
                 )
                 putExtra(
                     FrankVpnService.EXTRA_FREE_ACCESS,
-                    getSharedPreferences("xxx_core_access", MODE_PRIVATE)
-                        .getBoolean("free_mode", false) &&
+                    (getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+                        .getBoolean("free_mode", false) ||
+                        getPreferences(MODE_PRIVATE).getBoolean("zivpn_selected_free_guest", false)) &&
                         !intent.getBooleanExtra("from_admin", false)
                 )
             }
