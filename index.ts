@@ -1414,11 +1414,10 @@ if (
         }>();
 
         const servers = (rows.results || []).map(server => ({
-          id: server.id, provider: server.provider, host: server.host,
+          id: server.id, provider: server.provider,
           country_code: server.country_code, country_name: server.country_name,
-          display_name: server.display_name, port: server.udp_port,
-          port_range: server.udp_port_range || String(server.udp_port),
-          access_level: server.access_level, expires_at: server.expires_at,
+          display_name: server.display_name, access_level: server.access_level,
+          expires_at: server.expires_at,
         }));
 
         await env.DB.prepare(
