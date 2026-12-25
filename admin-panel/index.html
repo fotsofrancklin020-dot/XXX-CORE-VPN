@@ -698,13 +698,14 @@
           <div class="field"><label for="zivpnServerHost">Adresse IP / hôte</label><input id="zivpnServerHost" required maxlength="253" placeholder="38.250.116.74"></div>
           <div class="field"><label for="zivpnServerPort">Port(s) UDP</label><input id="zivpnServerPort" type="text" required maxlength="80" value="6000-19999" placeholder="6000-19999"></div>
           <div class="field"><label for="zivpnServerPassword">Mot de passe UDP</label><input id="zivpnServerPassword" type="password" required maxlength="128" autocomplete="new-password" placeholder="Mot de passe UDP"></div>
+          <div class="field"><label for="zivpnServerAccess">Accès au serveur</label><select id="zivpnServerAccess" required><option value="FREE" selected>FREE sans inscription</option><option value="PREMIUM">PREMIUM abonnement requis</option></select></div>
           <div class="field"><label for="zivpnServerDuration">Durée (jours)</label><input id="zivpnServerDuration" type="number" min="1" max="3650" step="1" value="30" required></div>
           <button id="zivpnServerCreateBtn" type="submit">Enregistrer le serveur</button>
         </form>
         <div id="zivpnServersMessage" class="notice" role="status"></div>
         <div id="zivpnKeyStatus" class="notice" role="status" aria-live="polite">État de la clé de chiffrement : non vérifié.</div>
         <div class="tablewrap"><table>
-          <thead><tr><th>Serveur / Pays</th><th>Adresse</th><th>Ports UDP</th><th>État</th><th>Expiration</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Serveur / Pays</th><th>Adresse</th><th>Ports UDP</th><th>Accès</th><th>État</th><th>Expiration</th><th>Actions</th></tr></thead>
           <tbody id="zivpnServersBody"><tr><td colspan="6" class="empty">Chargement des serveurs UDP…</td></tr></tbody>
         </table></div>
       </section>
@@ -1885,12 +1886,13 @@
         if (!result.servers || result.servers.length === 0) {
           const row = document.createElement("tr");
           const cell = zivpnInfoCell(row, "Aucun serveur UDP enregistré.");
-          cell.colSpan = 6; cell.className = "empty"; body.append(row); return;
+          cell.colSpan = 7; cell.className = "empty"; body.append(row); return;
         }
         for (const server of result.servers) {
           const row = document.createElement("tr");
           zivpnInfoCell(row, (server.country_code === "UN" ? "🏳️" : String.fromCodePoint(...server.country_code.toUpperCase().split("").map(c => 127397 + c.charCodeAt(0)))) + " " + (server.display_name || server.provider) + " · " + (server.country_name || "Pays non défini")); zivpnInfoCell(row, server.host);
           zivpnInfoCell(row, String(server.udp_port_range || server.udp_port));
+          const access = zivpnInfoCell(row, server.access_level || "FREE");
           const status = zivpnInfoCell(row, server.effective_status);
           status.className = "status" + (server.effective_status === "active" ? "" : " off");
           zivpnInfoCell(row, formatDate(server.expires_at));
@@ -1910,7 +1912,7 @@
         }
       } catch (error) {
         const row = document.createElement("tr"); const cell = zivpnInfoCell(row, "Erreur : " + error.message);
-        cell.colSpan = 6; body.append(row);
+        cell.colSpan = 7; body.append(row);
       }
     }
 
@@ -1925,6 +1927,9 @@
       if (countryCode === null) return;
       const countryName = prompt("Nom du pays :", server.country_name || "Pays non défini");
       if (countryName === null) return;
+      const accessLevel = prompt("Niveau d’accès (FREE ou PREMIUM) :", server.access_level || "FREE");
+      if (accessLevel === null) return;
+      if (!["FREE", "PREMIUM"].includes(accessLevel.trim().toUpperCase())) { alert("Choisis FREE ou PREMIUM."); return; }
       const password = prompt("Nouveau mot de passe UDP (laisser vide pour conserver l'actuel) :", "");
       if (password === null) return;
       try {
@@ -1933,7 +1938,7 @@
           body: JSON.stringify({
             provider: provider.trim(), display_name: provider.trim(), host: host.trim(),
             udp_port_range: ports.trim(), country_code: countryCode.trim().toUpperCase(),
-            country_name: countryName.trim(), udp_password: password
+            country_name: countryName.trim(), access_level: accessLevel.trim().toUpperCase(), udp_password: password
           })
         });
         $("zivpnServersMessage").textContent = "Configuration du serveur modifiée.";
@@ -1982,6 +1987,7 @@
         const result = await api("/admin/zivpn/servers", { method: "POST", body: JSON.stringify({
           provider: $("zivpnServerProvider").value.trim(), display_name: $("zivpnServerProvider").value.trim(), country_code: $("zivpnServerCountry").value.trim().toUpperCase(), country_name: $("zivpnServerCountryName").value.trim(), host: $("zivpnServerHost").value.trim(),
           udp_port_range: $("zivpnServerPort").value.trim(), udp_password: $("zivpnServerPassword").value,
+          access_level: $("zivpnServerAccess").value,
 duration_days: Number($("zivpnServerDuration").value)
         }) });
         $("zivpnServersMessage").classList.add("success");
