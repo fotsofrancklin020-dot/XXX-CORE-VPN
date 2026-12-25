@@ -33,7 +33,10 @@ data class ZivpnServer(
     val port: Int,
     val portRange: String,
     val password: String,
-    val expiresAt: Long
+    val expiresAt: Long,
+    val countryCode: String = "UN",
+    val countryName: String = "Pays non défini",
+    val displayName: String = ""
 )
 
 class ClientAuthException(
@@ -191,6 +194,20 @@ object ClientAuthManager {
         }
     }
 
+    fun fetchAppDisplaySettings(): Pair<String, String> {
+        val connection = (URL(BASE_URL + "/client/app-settings").openConnection() as HttpURLConnection)
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = CONNECT_TIMEOUT
+            connection.readTimeout = READ_TIMEOUT
+            connection.setRequestProperty("Accept", "application/json")
+            val statusCode = connection.responseCode
+            if (statusCode !in 200..299) throw ClientAuthException(statusCode, "Version de l'application indisponible.")
+            val response = connection.inputStream.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
+            return Pair(response.optString("app_name", "XXX-CORE VPN"), response.optString("app_version", "1.0.0"))
+        } finally { connection.disconnect() }
+    }
+
     fun fetchZivpnServers(context: Context): List<ZivpnServer> {
         val token = loadToken(context)
             ?: throw ClientAuthException(401, "Connecte-toi pour accéder aux serveurs ZIVPN.")
@@ -210,7 +227,10 @@ object ClientAuthManager {
                 port = item.getInt("port"),
                 portRange = item.optString("port_range", item.getInt("port").toString()),
                 password = item.getString("password"),
-                expiresAt = item.getLong("expires_at")
+                expiresAt = item.getLong("expires_at"),
+                countryCode = item.optString("country_code", "UN"),
+                countryName = item.optString("country_name", "Pays non défini"),
+                displayName = item.optString("display_name", item.optString("provider"))
             )
             require(server.id.isNotBlank() && server.provider.isNotBlank() &&
                 server.host.isNotBlank() && server.port in 1..65535 &&
