@@ -1396,7 +1396,7 @@ if (
            WHERE client_id = ? AND status = 'active'
              AND starts_at <= ? AND expires_at > ?
            ORDER BY created_at DESC LIMIT 1`
-        ).bind(session.client_id, now, now).first<{ id: string }>();
+        ).bind(session.client_id, now, now).first<{ id: string; plan_name: string }>();
 
         if (!subscription) {
           await env.DB.prepare(
