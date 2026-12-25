@@ -1335,7 +1335,8 @@ if (
         }
         const password = await decryptZivpnPassword(server.udp_password_ciphertext, env.ZIVPN_SYNC_ENCRYPTION_KEY);
         return json({ status: "ok", server: {
-          id: server.id, provider: server.provider,
+          id: server.id, provider: server.provider, host: server.host,
+          port: server.udp_port, port_range: server.udp_port_range || String(server.udp_port),
           country_code: server.country_code, country_name: server.country_name,
           display_name: server.display_name, access_level: server.access_level,
           expires_at: server.expires_at, password,
