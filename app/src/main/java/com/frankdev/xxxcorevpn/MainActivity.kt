@@ -72,6 +72,7 @@ class MainActivity : Activity() {
     private lateinit var downloadRateView: TextView
     private lateinit var protocolView: TextView
     private lateinit var serverCardView: TextView
+    private lateinit var appVersionFooter: TextView
 
     private val engineLogReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -1743,6 +1744,26 @@ class MainActivity : Activity() {
 
         layout.addView(settingsButton)
 
+        appVersionFooter = TextView(this).apply {
+            text = "XXX-CORE VPN · Version 1.0.0"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(android.graphics.Color.LTGRAY)
+            setPadding(8, 18, 8, 8)
+        }
+        layout.addView(appVersionFooter, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        Thread {
+            val settings = try { ClientAuthManager.fetchAppDisplaySettings() } catch (_: Exception) { null }
+            runOnUiThread {
+                if (settings != null && !isFinishing && !isDestroyed) {
+                    appVersionFooter.text = "${settings.first} · Version ${settings.second}"
+                }
+            }
+        }.start()
+
         val communityButton = Button(this).apply {
             text = "●  REJOIGNEZ-NOUS SUR WHATSAPP"
             textSize = 14f
@@ -1876,6 +1897,13 @@ class MainActivity : Activity() {
         return outbound
     }
 
+    private fun countryFlag(code: String): String {
+        val normalized = code.trim().uppercase(Locale.ROOT)
+        if (!normalized.matches(Regex("^[A-Z]{2}$")) || normalized == "UN") return "🌐"
+        return String(Character.toChars(0x1F1E6 + normalized[0] - 'A')) +
+            String(Character.toChars(0x1F1E6 + normalized[1] - 'A'))
+    }
+
     private fun showZivpnCatalogDialog() {
         if (!ClientAuthManager.hasStoredToken(this)) {
             AlertDialog.Builder(this)
@@ -1923,16 +1951,16 @@ class MainActivity : Activity() {
                 }
                 val formatter = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
                 val labels = servers.map { server ->
-                    "${server.provider}\n${server.host}:${server.portRange}\nExpire le ${formatter.format(Date(server.expiresAt * 1000L))}"
+                    "${countryFlag(server.countryCode)} ${server.displayName.ifBlank { server.provider }} · ${server.countryName}\n${server.host}:${server.portRange}\nExpire le ${formatter.format(Date(server.expiresAt * 1000L))}"
                 }.toTypedArray()
                 AlertDialog.Builder(this)
                     .setTitle("SERVEURS ZIVPN UDP · ${servers.size}")
                     .setItems(labels) { _, which ->
                         val server = servers[which]
                         AlertDialog.Builder(this)
-                            .setTitle(server.provider)
+                            .setTitle("${countryFlag(server.countryCode)} ${server.displayName.ifBlank { server.provider }}")
                             .setMessage(
-                                "Hôte : ${server.host}\nPlage UDP : ${server.portRange}\n" +
+                                "Pays : ${server.countryName}\nHôte : ${server.host}\nPlage UDP : ${server.portRange}\n" +
                                     "Protocole : Hysteria v1 / ZIVPN\n" +
                                     "Expiration : ${formatter.format(Date(server.expiresAt * 1000L))}\n\n" +
                                     "Le mot de passe sera transmis au moteur de façon sécurisée. Le certificat auto-signé standard ZIVPN sera accepté."
@@ -1949,7 +1977,7 @@ class MainActivity : Activity() {
                                     SecurePreferenceStore.putString(
                                         this,
                                         "imported_vmess_name",
-                                        "ZIVPN UDP · ${server.provider}"
+                                        "ZIVPN UDP · ${countryFlag(server.countryCode)} ${server.displayName.ifBlank { server.provider }} · ${server.countryName}"
                                     )
                                     getPreferences(MODE_PRIVATE).edit()
                                         .putLong("zivpn_selected_expires_at", server.expiresAt)
