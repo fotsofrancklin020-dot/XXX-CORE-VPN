@@ -709,6 +709,17 @@
         </table></div>
       </section>
 
+      <section id="appDisplaySettingsPanel" class="panel" style="margin-top:20px">
+        <div class="toolbar"><div><div class="eyebrow">Identité de l'application</div><h2>Nom et version affichés</h2></div></div>
+        <p>Une seule identité active à la fois. Les nouvelles valeurs remplacent les précédentes.</p>
+        <form id="appDisplaySettingsForm" class="create">
+          <div class="field"><label for="appDisplayName">Nom de l'application</label><input id="appDisplayName" maxlength="60" required value="XXX-CORE VPN"></div>
+          <div class="field"><label for="appDisplayVersion">Numéro de version</label><input id="appDisplayVersion" maxlength="24" required pattern="[0-9A-Za-z][0-9A-Za-z.+_-]*" value="1.0.0"></div>
+          <button id="saveAppDisplaySettingsBtn" type="submit">Enregistrer le nom et la version</button>
+        </form>
+        <div id="appDisplaySettingsMessage" class="notice" role="status"></div>
+      </section>
+
       <!-- DEMANDES D'INSCRIPTION -->
 
       <section class="panel" style="margin-top:20px">
@@ -1948,6 +1959,35 @@ duration_days: Number($("zivpnServerDuration").value)
       } finally { button.disabled = false; }
     });
     $("refreshZivpnServersBtn").addEventListener("click", loadZivpnServers);
+
+    async function loadAppDisplaySettings() {
+      try {
+        const settings = await api("/admin/app-settings");
+        $("appDisplayName").value = settings.app_name || "XXX-CORE VPN";
+        $("appDisplayVersion").value = settings.app_version || "1.0.0";
+      } catch (error) {
+        $("appDisplaySettingsMessage").textContent = error.message;
+      }
+    }
+
+    $("appDisplaySettingsForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const button = $("saveAppDisplaySettingsBtn");
+      button.disabled = true;
+      const message = $("appDisplaySettingsMessage");
+      message.classList.remove("success");
+      try {
+        const result = await api("/admin/app-settings", { method: "PUT", body: JSON.stringify({
+          app_name: $("appDisplayName").value.trim(),
+          app_version: $("appDisplayVersion").value.trim()
+        }) });
+        message.classList.add("success");
+        message.textContent = "Identité enregistrée : " + result.app_name + " · " + result.app_version;
+      } catch (error) {
+        message.textContent = error.message;
+      } finally { button.disabled = false; }
+    });
+    loadAppDisplaySettings();
 
     $("refreshZivpnBtn").addEventListener("click", loadZivpnAccounts);
     $("refreshZivpnServersBtn").addEventListener("click", loadZivpnServers);
