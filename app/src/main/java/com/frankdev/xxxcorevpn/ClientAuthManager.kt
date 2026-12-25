@@ -229,16 +229,14 @@ object ClientAuthManager {
             val item = rows.getJSONObject(index)
             ZivpnServer(
                 id = item.getString("id"), provider = item.getString("provider"),
-                host = item.getString("host"), port = item.getInt("port"),
-                portRange = item.optString("port_range", item.getInt("port").toString()),
-                password = "", expiresAt = item.getLong("expires_at"),
+                host = "", port = 0,
+                portRange = "", password = "", expiresAt = item.getLong("expires_at"),
                 countryCode = item.optString("country_code", "UN"),
                 countryName = item.optString("country_name", "Pays non défini"),
                 displayName = item.optString("display_name", item.optString("provider")),
                 accessLevel = item.optString("access_level", "FREE")
             ).also { server ->
-                require(server.id.isNotBlank() && server.host.isNotBlank() &&
-                    server.port in 1..65535 && server.portRange.isNotBlank() &&
+                require(server.id.isNotBlank() && server.provider.isNotBlank() &&
                     server.accessLevel in setOf("FREE", "PREMIUM") && server.expiresAt > 0L) {
                     "Entrée serveur ZIVPN invalide."
                 }
