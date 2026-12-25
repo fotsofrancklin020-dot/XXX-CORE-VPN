@@ -2612,8 +2612,8 @@ if (
       if (authError) return authError;
       try {
         const now = Math.floor(Date.now() / 1000);
-        const result = await env.DB.prepare("SELECT id, provider, host, udp_port, udp_port_range, country_code, country_name, display_name, expires_at, status, created_at, updated_at FROM zivpn_servers ORDER BY created_at DESC").all<{
-          id: string; provider: string; host: string; udp_port: number; udp_port_range: string | null; country_code: string; country_name: string; display_name: string; expires_at: number; status: string; created_at: number; updated_at: number;
+        const result = await env.DB.prepare("SELECT id, provider, host, udp_port, udp_port_range, country_code, country_name, display_name, access_level, expires_at, status, created_at, updated_at FROM zivpn_servers ORDER BY created_at DESC").all<{
+          id: string; provider: string; host: string; udp_port: number; udp_port_range: string | null; country_code: string; country_name: string; display_name: string; access_level: string; expires_at: number; status: string; created_at: number; updated_at: number;
         }>();
         const servers = (result.results || []).map(server => ({ ...server, effective_status: server.status === "active" && server.expires_at <= now ? "expired" : server.status }));
         return json({ status: "ok", servers, total: servers.length });
