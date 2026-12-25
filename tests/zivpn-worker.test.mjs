@@ -125,8 +125,9 @@ test("client catalogue decrypts UDP password and returns no-store response", asy
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   assert.equal(body.count, 1);
-  assert.equal(body.servers[0].password, "test-zivpn-password");
-  assert.equal(body.servers[0].port_range, "6000-6010");
+  assert.equal("password" in body.servers[0], false);
+  assert.equal("host" in body.servers[0], false);
+  assert.equal("port_range" in body.servers[0], false);
   assert.equal(body.servers[0].country_code, "CM");
   assert.equal(body.servers[0].country_name, "Cameroun");
   assert.equal(body.servers[0].display_name, "ZIVUDP Cameroun");
