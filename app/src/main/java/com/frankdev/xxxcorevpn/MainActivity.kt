@@ -1900,8 +1900,8 @@ class MainActivity : Activity() {
     private fun countryFlag(code: String): String {
         val normalized = code.trim().uppercase(Locale.ROOT)
         if (!normalized.matches(Regex("^[A-Z]{2}$")) || normalized == "UN") return "🌐"
-        return String(Character.toChars(0x1F1E6 + normalized[0] - 'A')) +
-            String(Character.toChars(0x1F1E6 + normalized[1] - 'A'))
+        return String(Character.toChars(0x1F1E6 + normalized[0].code - 'A'.code)) +
+            String(Character.toChars(0x1F1E6 + normalized[1].code - 'A'.code))
     }
 
     private fun showZivpnCatalogDialog() {
