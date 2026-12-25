@@ -1896,6 +1896,9 @@
           zivpnInfoCell(row, formatDate(server.expires_at));
           const actions = document.createElement("td");
           const wrap = document.createElement("div"); wrap.className = "request-actions";
+          const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary";
+          edit.textContent = "Modifier"; edit.addEventListener("click", () => editZivpnServer(server));
+          wrap.append(edit);
           const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "secondary";
           toggle.textContent = server.status === "active" ? "Suspendre" : "Activer";
           toggle.addEventListener("click", () => changeZivpnServerStatus(server));
@@ -1908,6 +1911,37 @@
       } catch (error) {
         const row = document.createElement("tr"); const cell = zivpnInfoCell(row, "Erreur : " + error.message);
         cell.colSpan = 6; body.append(row);
+      }
+    }
+
+    async function editZivpnServer(server) {
+      const provider = prompt("Nom du serveur / fournisseur :", server.display_name || server.provider);
+      if (provider === null) return;
+      const host = prompt("Adresse IP ou hôte :", server.host);
+      if (host === null) return;
+      const ports = prompt("Port(s) UDP :", String(server.udp_port_range || server.udp_port));
+      if (ports === null) return;
+      const countryCode = prompt("Code pays ISO à 2 lettres (CM, FR…):", server.country_code || "UN");
+      if (countryCode === null) return;
+      const countryName = prompt("Nom du pays :", server.country_name || "Pays non défini");
+      if (countryName === null) return;
+      const password = prompt("Nouveau mot de passe UDP (laisser vide pour conserver l'actuel) :", "");
+      if (password === null) return;
+      try {
+        await api("/admin/zivpn/servers/" + encodeURIComponent(server.id), {
+          method: "PATCH",
+          body: JSON.stringify({
+            provider: provider.trim(), display_name: provider.trim(), host: host.trim(),
+            udp_port_range: ports.trim(), country_code: countryCode.trim().toUpperCase(),
+            country_name: countryName.trim(), udp_password: password
+          })
+        });
+        $("zivpnServersMessage").textContent = "Configuration du serveur modifiée.";
+        $("zivpnServersMessage").classList.add("success");
+        await loadZivpnServers();
+      } catch (error) {
+        $("zivpnServersMessage").classList.remove("success");
+        $("zivpnServersMessage").textContent = error.message;
       }
     }
 
