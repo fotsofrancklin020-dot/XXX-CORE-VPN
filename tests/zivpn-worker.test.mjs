@@ -110,7 +110,7 @@ test("client catalogue rejects missing active subscription", async () => {
   assert.equal((await worker.fetch(clientRequest(), runtime)).status, 403);
 });
 
-test("client catalogue decrypts UDP password and returns no-store response", async () => {
+test("legacy authenticated client catalog returns metadata without UDP credentials", async () => {
   const runtime = makeEnv({
     session: { session_id: "s1", client_id: "c1", expires_at: now + 3600, revoked: 0, username: "client", active: 1 },
     subscription: { id: "sub1" },
