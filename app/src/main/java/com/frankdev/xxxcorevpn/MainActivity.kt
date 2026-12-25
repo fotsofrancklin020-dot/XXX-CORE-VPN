@@ -2460,10 +2460,12 @@ class MainActivity : Activity() {
                 JSONObject(selectedRaw).optString("type") == "hysteria" &&
                 JSONObject(selectedRaw).optString("obfs") == "zivpn"
         } catch (_: Exception) { false }
-        val isFree = getSharedPreferences("xxx_core_access", MODE_PRIVATE)
-            .getBoolean("free_mode", false) ||
-            (isSelectedZivpn && getPreferences(MODE_PRIVATE)
-                .getBoolean("zivpn_selected_free_guest", false))
+        val isFree = if (isSelectedZivpn) {
+            getPreferences(MODE_PRIVATE).getBoolean("zivpn_selected_free_guest", false)
+        } else {
+            getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+                .getBoolean("free_mode", false)
+        }
 
         fun prepareVpn() {
             if (isFinishing || isDestroyed) return
@@ -2579,10 +2581,11 @@ class MainActivity : Activity() {
                 )
                 putExtra(
                     FrankVpnService.EXTRA_FREE_ACCESS,
-                    (getSharedPreferences("xxx_core_access", MODE_PRIVATE)
-                        .getBoolean("free_mode", false) ||
-                        getPreferences(MODE_PRIVATE).getBoolean("zivpn_selected_free_guest", false)) &&
-                        !intent.getBooleanExtra("from_admin", false)
+                    (if (selectedOutbound.optString("type") == "hysteria" && selectedOutbound.optString("obfs") == "zivpn") {
+                        getPreferences(MODE_PRIVATE).getBoolean("zivpn_selected_free_guest", false)
+                    } else {
+                        getSharedPreferences("xxx_core_access", MODE_PRIVATE).getBoolean("free_mode", false)
+                    }) && !intent.getBooleanExtra("from_admin", false)
                 )
             }
 
