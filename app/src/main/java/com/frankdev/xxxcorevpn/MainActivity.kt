@@ -2454,9 +2454,16 @@ class MainActivity : Activity() {
      */
     private fun verifyAccessAndPrepareVpn() {
         val isAdmin = intent.getBooleanExtra("from_admin", false)
+        val selectedRaw = SecurePreferenceStore.getString(this, "imported_vmess_outbound", null)
+        val isSelectedZivpn = try {
+            !selectedRaw.isNullOrBlank() &&
+                JSONObject(selectedRaw).optString("type") == "hysteria" &&
+                JSONObject(selectedRaw).optString("obfs") == "zivpn"
+        } catch (_: Exception) { false }
         val isFree = getSharedPreferences("xxx_core_access", MODE_PRIVATE)
             .getBoolean("free_mode", false) ||
-            getPreferences(MODE_PRIVATE).getBoolean("zivpn_selected_free_guest", false)
+            (isSelectedZivpn && getPreferences(MODE_PRIVATE)
+                .getBoolean("zivpn_selected_free_guest", false))
 
         fun prepareVpn() {
             if (isFinishing || isDestroyed) return
