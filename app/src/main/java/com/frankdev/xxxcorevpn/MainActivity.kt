@@ -1928,7 +1928,7 @@ class MainActivity : Activity() {
                 val formatter = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
                 val labels = servers.map { server ->
                     val level = if (server.accessLevel == "PREMIUM") "PREMIUM" else "FREE"
-                    ${countryFlag(server.countryCode)} ${server.displayName.ifBlank { server.provider }} · ${server.countryName} · $level\nExpire le ${formatter.format(Date(server.expiresAt * 1000L))}
+                    "${countryFlag(server.countryCode)} ${server.displayName.ifBlank { server.provider }} · ${server.countryName} · $level\nExpire le ${formatter.format(Date(server.expiresAt * 1000L))}"
                 }.toTypedArray()
                 AlertDialog.Builder(this).setTitle("SERVEURS ZIVPN UDP · ${servers.size}")
                     .setItems(labels) { _, which ->
