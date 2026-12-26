@@ -7,14 +7,14 @@ import org.json.JSONObject
  *
  * This class deliberately does not start a tunnel. It validates the Hysteria-v1
  * connection parameters before they are handed to a native transport backend.
- * Never include [auth] or [obfsPassword] in logs or exception messages.
+ * Never include [auth] or [obfsValue] in logs or exception messages.
  */
 data class ZivUdpConfig(
     val host: String,
     val portSpec: String,
     val portRanges: List<PortRange>,
     val auth: String,
-    val obfsPassword: String?,
+    val obfsValue: String?,
     val serverName: String,
     val allowInsecure: Boolean,
     val hopIntervalSeconds: Int?
@@ -98,7 +98,7 @@ data class ZivUdpConfig(
                 },
                 portRanges = ranges,
                 auth = auth,
-                obfsPassword = obfs,
+                obfsValue = obfs,
                 serverName = serverName,
                 allowInsecure = insecure,
                 hopIntervalSeconds = interval
