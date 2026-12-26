@@ -604,8 +604,8 @@ class MainActivity : Activity() {
             setSingleLine(true)
         }
         val portInput = EditText(this).apply {
-            hint = "Port UDP (ex. 36712)"
-            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = "Port UDP ou plage (ex. 36712 ou 6000-19999)"
+            inputType = InputType.TYPE_CLASS_TEXT
             setSingleLine(true)
         }
         val passwordInput = EditText(this).apply {
@@ -627,15 +627,20 @@ class MainActivity : Activity() {
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val host = hostInput.text.toString().trim()
-                val port = portInput.text.toString().trim().toIntOrNull()
+                val portSpec = portInput.text.toString().trim()
+                val portParts = portSpec.split("-", limit = 2)
+                val firstPort = portParts.firstOrNull()?.toIntOrNull()
+                val lastPort = if (portParts.size == 2) portParts[1].toIntOrNull() else firstPort
+                val isPortSpecValid = firstPort != null && lastPort != null &&
+                    firstPort in 1..65535 && lastPort in 1..65535 && firstPort <= lastPort
                 val password = passwordInput.text.toString()
                 if (host.isBlank() || host.any { it.isWhitespace() } ||
                     host.contains("/") || host.contains("@")) {
                     hostInput.error = "Saisis un nom d'hôte ou une adresse IP valide."
                     return@setOnClickListener
                 }
-                if (port == null || port !in 1..65535) {
-                    portInput.error = "Le port UDP doit être compris entre 1 et 65535."
+                if (!isPortSpecValid) {
+                    portInput.error = "Saisis un port ou une plage valide entre 1 et 65535 (ex. 6000-19999)."
                     return@setOnClickListener
                 }
                 if (password.isBlank()) {
@@ -645,7 +650,12 @@ class MainActivity : Activity() {
                 val outbound = JSONObject().apply {
                     put("type", "hysteria")
                     put("server", host)
-                    put("server_port", port)
+                    if (firstPort == lastPort) {
+                        put("server_port", firstPort!!)
+                    } else {
+                        put("server_ports", JSONArray().put("${firstPort!!}:${lastPort!!}"))
+                        put("hop_interval", "30s")
+                    }
                     put("auth_str", password)
                     put("up_mbps", 100)
                     put("down_mbps", 100)
@@ -658,17 +668,17 @@ class MainActivity : Activity() {
                 }
                 try {
                     SecurePreferenceStore.putString(this, "imported_vmess_outbound", outbound.toString())
-                    SecurePreferenceStore.putString(this, "imported_vmess_name", "ZIVUDP · $host:$port")
+                    SecurePreferenceStore.putString(this, "imported_vmess_name", "ZIVUDP · $host:$portSpec")
                     getPreferences(MODE_PRIVATE).edit()
                         .putString("custom_setup_protocol", "ZIVUDP")
                         .putString("custom_setup_variant", "ZIVUDP")
                         .remove("custom_setup_dns_mode")
                         .remove("zivpn_selected_server_id")
                         .remove("zivpn_selected_expires_at")
-                        .putBoolean("zivpn_selected_free_guest", false)
+                        .remove("zivpn_selected_free_guest")
+                        .putBoolean("zivpn_manual_profile", true)
                         .apply()
-                    getSharedPreferences("xxx_core_access", MODE_PRIVATE)
-                        .edit().putBoolean("free_mode", false).apply()
+                    // Manual credentials never mutate catalogue FREE state.
                     clearSignedXxxCoreMetadataAfterManualImport()
                     refreshCustomSetupCard()
                     Toast.makeText(this, "Profil ZIVUDP enregistré de manière sécurisée.", Toast.LENGTH_LONG).show()
@@ -2081,7 +2091,8 @@ class MainActivity : Activity() {
                     getPreferences(MODE_PRIVATE).edit()
                         .putString("zivpn_selected_server_id", credentials.id)
                         .putLong("zivpn_selected_expires_at", credentials.expiresAt)
-                        .putBoolean("zivpn_selected_free_guest", credentials.accessLevel == "FREE").apply()
+                        .putBoolean("zivpn_selected_free_guest", credentials.accessLevel == "FREE")
+                        .putBoolean("zivpn_manual_profile", false).apply()
                     status.text = "Serveur ZIVPN sélectionné"
                     verifyAccessAndPrepareVpn()
                 } catch (error: Exception) {
@@ -2562,8 +2573,10 @@ class MainActivity : Activity() {
                 JSONObject(selectedRaw).optString("type") == "hysteria" &&
                 JSONObject(selectedRaw).optString("obfs") == "zivpn"
         } catch (_: Exception) { false }
+        val zivpnPrefs = getPreferences(MODE_PRIVATE)
+        val isManualZivudp = isSelectedZivpn && zivpnPrefs.getBoolean("zivpn_manual_profile", false)
         val isFree = if (isSelectedZivpn) {
-            getPreferences(MODE_PRIVATE).getBoolean("zivpn_selected_free_guest", false)
+            zivpnPrefs.getBoolean("zivpn_selected_free_guest", false)
         } else {
             getSharedPreferences("xxx_core_access", MODE_PRIVATE)
                 .getBoolean("free_mode", false)
@@ -2585,7 +2598,7 @@ class MainActivity : Activity() {
             }
         }
 
-        if (isAdmin || isFree) {
+        if (isAdmin || isFree || isManualZivudp) {
             prepareVpn()
             return
         }
@@ -2684,6 +2697,10 @@ class MainActivity : Activity() {
                 putExtra(
                     FrankVpnService.EXTRA_ADMIN_ACCESS,
                     intent.getBooleanExtra("from_admin", false)
+                )
+                putExtra(
+                    FrankVpnService.EXTRA_MANUAL_ACCESS,
+                    isZivpnOutbound && prefs.getBoolean("zivpn_manual_profile", false)
                 )
                 putExtra(
                     FrankVpnService.EXTRA_FREE_ACCESS,
