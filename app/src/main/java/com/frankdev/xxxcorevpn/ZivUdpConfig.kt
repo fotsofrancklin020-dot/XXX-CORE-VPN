@@ -49,8 +49,16 @@ data class ZivUdpConfig(
                 "ZIVUDP: format du host invalide"
             }
 
+            // XXX-CORE VPN stores port hopping as a JSON array, e.g. ["6000:19999"].
+            // Sing-box uses ':' for ranges; Hysteria v1 endpoint notation uses '-'.
             val rawPorts = when {
-                root.has("server_ports") -> root.optString("server_ports").trim()
+                root.optJSONArray("server_ports") != null -> {
+                    val array = root.getJSONArray("server_ports")
+                    (0 until array.length()).joinToString(",") {
+                        array.optString(it).trim().replace(':', '-')
+                    }
+                }
+                root.has("server_ports") -> root.optString("server_ports").trim().replace(':', '-')
                 root.has("server_port") -> root.opt("server_port").toString().trim()
                 else -> ""
             }
