@@ -1883,6 +1883,10 @@ class MainActivity : Activity() {
             // A port range/list must be configured exclusively through server_ports.
             if (!hasHopping) put("server_port", server.port)
             put("auth_str", server.password)
+            // Hysteria v1 requires non-zero client rate declarations.
+            // These are protocol parameters, not advertised provider speed.
+            put("up_mbps", 100)
+            put("down_mbps", 100)
             put("obfs", "zivpn")
             put("tls", JSONObject().apply {
                 put("enabled", true)
