@@ -2673,6 +2673,7 @@ class MainActivity : Activity() {
                     selectedExpiry
                 )
                 if (isZivpnOutbound) {
+                    putExtra(FrankVpnService.EXTRA_PROTOCOL_LABEL, "ZIVUDP")
                     putExtra(FrankVpnService.EXTRA_ZIVPN_SERVER_ID, prefs.getString("zivpn_selected_server_id", null))
                 }
                 putExtra(
