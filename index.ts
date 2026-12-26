@@ -1452,16 +1452,29 @@ if (
         const now = Math.floor(Date.now() / 1000);
         const server = await env.DB.prepare("SELECT id, access_level FROM zivpn_servers WHERE id = ? AND status = 'active' AND expires_at > ? LIMIT 1").bind(serverId, now).first();
         if (!server) return json({ error: "ZIVUDP server unavailable" }, 404);
-        if (server.access_level === "PREMIUM") {
-          const auth = request.headers.get("Authorization") || "";
-          const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-          if (!/^[a-f0-9]{64}$/.test(token)) return json({ error: "Premium authentication required" }, 401);
-          const tokenHash = await sha256(token);
-          const clientSession = await env.DB.prepare("SELECT s.id AS session_id, s.client_id, s.expires_at, s.revoked, c.active FROM client_auth_sessions s INNER JOIN clients c ON c.id = s.client_id WHERE s.token_hash = ? LIMIT 1").bind(tokenHash).first();
-          if (!clientSession || clientSession.revoked !== 0 || clientSession.expires_at <= now || clientSession.active !== 1) return json({ error: "Invalid client session" }, 401);
-          const subscription = await env.DB.prepare("SELECT plan_name FROM client_subscriptions WHERE client_id = ? AND status = 'active' AND starts_at <= ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1").bind(clientSession.client_id, now, now).first();
-          if (!subscription || !/(^|[^a-z])(premium|pro|vip)([^a-z]|$)/i.test(subscription.plan_name || "")) return json({ error: "Premium subscription required" }, 403);
+        // Metrics are accepted only from a signed-in XXX-CORE account.
+        // Public FREE guest access remains available for connection, but guest
+        // reports are deliberately excluded because they can be forged anonymously.
+        const authorization = request.headers.get("Authorization") || "";
+        const token = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+        if (!/^[a-f0-9]{64}$/.test(token)) return json({ error: "Client authentication required for traffic reporting" }, 401);
+        const tokenHash = await sha256(token);
+        const clientSession = await env.DB.prepare(
+          "SELECT s.id AS session_id, s.client_id, s.expires_at, s.revoked, c.active FROM client_auth_sessions s INNER JOIN clients c ON c.id = s.client_id WHERE s.token_hash = ? LIMIT 1"
+        ).bind(tokenHash).first<{ session_id: string; client_id: string; expires_at: number; revoked: number; active: number }>();
+        if (!clientSession || clientSession.revoked !== 0 || clientSession.expires_at <= now || clientSession.active !== 1) {
+          return json({ error: "Invalid client session" }, 401);
         }
+        if (server.access_level === "PREMIUM") {
+          const subscription = await env.DB.prepare(
+            "SELECT plan_name FROM client_subscriptions WHERE client_id = ? AND status = 'active' AND starts_at <= ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1"
+          ).bind(clientSession.client_id, now, now).first<{ plan_name: string }>();
+          if (!subscription || !/(^|[^a-z])(premium|pro|vip)([^a-z]|$)/i.test(subscription.plan_name || "")) {
+            return json({ error: "Premium subscription required" }, 403);
+          }
+        }
+        await env.DB.prepare("UPDATE client_auth_sessions SET last_seen_at = ? WHERE id = ? AND revoked = 0")
+          .bind(now, clientSession.session_id).run();
         await env.DB.prepare("INSERT INTO zivpn_traffic_sessions (server_id, device_id, session_id, upload_bytes, download_bytes, last_seen_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(server_id, device_id, session_id) DO UPDATE SET upload_bytes = MAX(zivpn_traffic_sessions.upload_bytes, excluded.upload_bytes), download_bytes = MAX(zivpn_traffic_sessions.download_bytes, excluded.download_bytes), last_seen_at = MAX(zivpn_traffic_sessions.last_seen_at, excluded.last_seen_at)").bind(serverId, deviceId, sessionId, body.upload_bytes, body.download_bytes, now).run();
         const totals = await env.DB.prepare("SELECT upload_bytes, download_bytes, last_metrics_at FROM zivpn_servers WHERE id = ? LIMIT 1").bind(serverId).first();
         return json({ status: "recorded", source: "xxxcore_client_reports", server_id: serverId, server_upload_bytes: totals?.upload_bytes ?? 0, server_download_bytes: totals?.download_bytes ?? 0, last_metrics_at: totals?.last_metrics_at ?? now });
@@ -2642,10 +2655,15 @@ if (
       if (authError) return authError;
       try {
         const now = Math.floor(Date.now() / 1000);
-        const result = await env.DB.prepare("SELECT id, provider, host, udp_port, udp_port_range, country_code, country_name, display_name, access_level, expires_at, status, created_at, updated_at FROM zivpn_servers ORDER BY created_at DESC").all<{
+        const result = await env.DB.prepare("SELECT id, provider, host, udp_port, udp_port_range, country_code, country_name, display_name, access_level, expires_at, status, created_at, updated_at, enabled_time_seconds, enabled_since, total_connections, upload_bytes, download_bytes, active_users, last_metrics_at, health_status FROM zivpn_servers ORDER BY created_at DESC").all<{
           id: string; provider: string; host: string; udp_port: number; udp_port_range: string | null; country_code: string; country_name: string; display_name: string; access_level: string; expires_at: number; status: string; created_at: number; updated_at: number;
+          enabled_time_seconds: number; enabled_since: number | null; total_connections: number | null; upload_bytes: number | null; download_bytes: number | null; active_users: number | null; last_metrics_at: number | null; health_status: string;
         }>();
-        const servers = (result.results || []).map(server => ({ ...server, effective_status: server.status === "active" && server.expires_at <= now ? "expired" : server.status }));
+        const servers = (result.results || []).map(server => ({
+          ...server,
+          effective_status: server.status === "active" && server.expires_at <= now ? "expired" : server.status,
+          current_enabled_time_seconds: server.enabled_time_seconds + (server.status === "active" && server.enabled_since ? Math.max(0, now - server.enabled_since) : 0),
+        }));
         return json({ status: "ok", servers, total: servers.length });
       } catch (error) {
         console.error("ADMIN_ZIVPN_SERVERS_LIST_ERROR:", error);
