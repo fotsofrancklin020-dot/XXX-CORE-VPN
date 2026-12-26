@@ -18,8 +18,7 @@ BEGIN
   UPDATE zivpn_servers
   SET upload_bytes = COALESCE(upload_bytes, 0) + NEW.upload_bytes,
       download_bytes = COALESCE(download_bytes, 0) + NEW.download_bytes,
-      last_metrics_at = NEW.last_seen_at,
-      health_status = 'online'
+      last_metrics_at = NEW.last_seen_at
   WHERE id = NEW.server_id;
 END;
 CREATE TRIGGER zivpn_traffic_sessions_update_totals
@@ -29,7 +28,6 @@ BEGIN
   UPDATE zivpn_servers
   SET upload_bytes = COALESCE(upload_bytes, 0) + MAX(NEW.upload_bytes - OLD.upload_bytes, 0),
       download_bytes = COALESCE(download_bytes, 0) + MAX(NEW.download_bytes - OLD.download_bytes, 0),
-      last_metrics_at = NEW.last_seen_at,
-      health_status = 'online'
+      last_metrics_at = NEW.last_seen_at
   WHERE id = NEW.server_id;
 END;
