@@ -42,6 +42,7 @@ class FrankVpnService : VpnService() {
         const val EXTRA_PROFILE_NAME = "profile_name"
         const val EXTRA_FREE_ACCESS = "free_access"
         const val EXTRA_ZIVPN_SERVER_ID = "zivpn_server_id"
+        const val EXTRA_PROTOCOL_LABEL = "protocol_label"
         const val EXTRA_ADMIN_ACCESS = "admin_access"
 
         const val ACTION_ENGINE_LOG =
@@ -101,6 +102,7 @@ class FrankVpnService : VpnService() {
     private var trafficBaseUpload = 0L
     private var trafficBaseDownload = 0L
     private var activeZivpnServerId: String? = null
+    @Volatile private var activeProtocolLabel: String? = null
     private var zivpnTrafficSessionId: String? = null
     private var lastZivpnTrafficReportAt = 0L
     private val zivpnTrafficReportExecutor = Executors.newSingleThreadExecutor()
@@ -155,6 +157,7 @@ class FrankVpnService : VpnService() {
                 }
 
                 activeZivpnServerId = intent.getStringExtra(EXTRA_ZIVPN_SERVER_ID)?.takeIf { it.matches(Regex("[0-9a-fA-F-]{36}")) }
+                activeProtocolLabel = intent.getStringExtra(EXTRA_PROTOCOL_LABEL)?.takeIf { it.isNotBlank() }
                 val requestedExpiry = intent.getLongExtra(EXTRA_CONFIG_EXPIRES_AT, 0L)
                 if (requestedExpiry > 0L &&
                     System.currentTimeMillis() / 1000L >= requestedExpiry
@@ -398,7 +401,7 @@ class FrankVpnService : VpnService() {
             "http" -> "HTTP"
             "wireguard" -> "WireGuard"
             "ssh" -> "SSH"
-            "hysteria", "hysteria2" -> "Hysteria"
+            "hysteria", "hysteria2" -> if (activeProtocolLabel == "ZIVUDP") "ZIVUDP" else "Hysteria"
             "tuic" -> "TUIC"
             "direct" -> "Direct"
             else -> protocolType.uppercase().ifBlank { "Inconnu" }
@@ -516,6 +519,7 @@ class FrankVpnService : VpnService() {
         trafficInstance = null
         zivpnTrafficSessionId = null
         activeZivpnServerId = null
+        activeProtocolLabel = null
         val prefs = getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE)
         broadcastTrafficStats(
             prefs.getLong(PREF_TOTAL_UPLOAD, trafficBaseUpload),
