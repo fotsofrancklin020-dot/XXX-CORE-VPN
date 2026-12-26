@@ -202,7 +202,7 @@ class MainActivity : Activity() {
                 "http" -> "HTTP"
                 "wireguard" -> "WireGuard"
                 "ssh" -> "SSH"
-                "hysteria", "hysteria2" -> "Hysteria"
+                "hysteria", "hysteria2" -> if (outbound.optString("obfs") == "zivpn") "ZIVUDP" else "Hysteria"
                 "tuic" -> "TUIC"
                 else -> type.uppercase()
             }
@@ -567,7 +567,11 @@ class MainActivity : Activity() {
                 }
                 setOnClickListener {
                     selectionDialog.dismiss()
-                    showVariantSelection(protocolName, variantsFor(protocolName))
+                    if (protocolName == "ZIVUDP") {
+                        showZivudpManualSetupDialog()
+                    } else {
+                        showVariantSelection(protocolName, variantsFor(protocolName))
+                    }
                 }
             }
             panel.addView(item, LinearLayout.LayoutParams(
@@ -581,7 +585,100 @@ class MainActivity : Activity() {
     }
 
     private fun refreshCustomSetupCard() {
-        // La carte d'accueil relit les préférences lors de chaque changement de mode.
+        // Keep the selected protocol visible on the dashboard after a setup change.
+        refreshServerCard()
+    }
+
+    /**
+     * Manual ZIVUDP profile. Credentials are stored through SecurePreferenceStore;
+     * DNS/V2Ray sub-modes are intentionally not part of this protocol flow.
+     */
+    private fun showZivudpManualSetupDialog() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 4)
+        }
+        val hostInput = EditText(this).apply {
+            hint = "Host ou adresse IP"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+        }
+        val portInput = EditText(this).apply {
+            hint = "Port UDP (ex. 36712)"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        val passwordInput = EditText(this).apply {
+            hint = "Password ZIVUDP"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        content.addView(hostInput)
+        content.addView(portInput)
+        content.addView(passwordInput)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("CONFIGURATION ZIVUDP")
+            .setMessage("Saisis les identifiants fournis par ton serveur ZIVUDP. Aucun mode DNS V2Ray ne sera appliqué.")
+            .setView(content)
+            .setNegativeButton("ANNULER", null)
+            .setPositiveButton("ENREGISTRER", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val host = hostInput.text.toString().trim()
+                val port = portInput.text.toString().trim().toIntOrNull()
+                val password = passwordInput.text.toString()
+                if (host.isBlank() || host.any { it.isWhitespace() } ||
+                    host.contains("/") || host.contains("@")) {
+                    hostInput.error = "Saisis un nom d'hôte ou une adresse IP valide."
+                    return@setOnClickListener
+                }
+                if (port == null || port !in 1..65535) {
+                    portInput.error = "Le port UDP doit être compris entre 1 et 65535."
+                    return@setOnClickListener
+                }
+                if (password.isBlank()) {
+                    passwordInput.error = "Le mot de passe ZIVUDP est obligatoire."
+                    return@setOnClickListener
+                }
+                val outbound = JSONObject().apply {
+                    put("type", "hysteria")
+                    put("server", host)
+                    put("server_port", port)
+                    put("auth_str", password)
+                    put("up_mbps", 100)
+                    put("down_mbps", 100)
+                    put("obfs", "zivpn")
+                    put("tls", JSONObject().apply {
+                        put("enabled", true)
+                        put("server_name", "zivpn")
+                        put("insecure", true)
+                    })
+                }
+                try {
+                    SecurePreferenceStore.putString(this, "imported_vmess_outbound", outbound.toString())
+                    SecurePreferenceStore.putString(this, "imported_vmess_name", "ZIVUDP · $host:$port")
+                    getPreferences(MODE_PRIVATE).edit()
+                        .putString("custom_setup_protocol", "ZIVUDP")
+                        .putString("custom_setup_variant", "ZIVUDP")
+                        .remove("custom_setup_dns_mode")
+                        .remove("zivpn_selected_server_id")
+                        .remove("zivpn_selected_expires_at")
+                        .putBoolean("zivpn_selected_free_guest", false)
+                        .apply()
+                    getSharedPreferences("xxx_core_access", MODE_PRIVATE)
+                        .edit().putBoolean("free_mode", false).apply()
+                    clearSignedXxxCoreMetadataAfterManualImport()
+                    refreshCustomSetupCard()
+                    Toast.makeText(this, "Profil ZIVUDP enregistré de manière sécurisée.", Toast.LENGTH_LONG).show()
+                    dialog.dismiss()
+                } catch (error: Exception) {
+                    Toast.makeText(this, error.message ?: "Impossible d'enregistrer le profil ZIVUDP.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun showWhatsAppGroupsDialog() {
