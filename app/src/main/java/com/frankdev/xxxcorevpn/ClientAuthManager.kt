@@ -149,6 +149,18 @@ object ClientAuthManager {
         )
     }
 
+    fun reportZivpnTraffic(context: Context, serverId: String, deviceId: String, sessionId: String, uploadBytes: Long, downloadBytes: Long) {
+        if (serverId.isBlank() || uploadBytes < 0L || downloadBytes < 0L) return
+        val token = try { loadToken(context) } catch (_: Exception) { null }
+        val body = JSONObject().apply {
+            put("server_id", serverId)
+            put("device_id", deviceId)
+            put("session_id", sessionId)
+            put("upload_bytes", uploadBytes)
+            put("download_bytes", downloadBytes)
+        }
+        try { request("/client/zivpn/traffic", body, token) } catch (_: Exception) { }
+    }
     fun verifySession(context: Context): ClientAuthAccount? {
         val token = loadToken(context) ?: return null
 

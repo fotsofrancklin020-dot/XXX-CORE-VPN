@@ -41,6 +41,8 @@ class FrankVpnService : VpnService() {
         const val EXTRA_CONFIG_EXPIRES_AT = "config_expires_at"
         const val EXTRA_PROFILE_NAME = "profile_name"
         const val EXTRA_FREE_ACCESS = "free_access"
+        const val EXTRA_ZIVPN_SERVER_ID = "zivpn_server_id"
+        const val EXTRA_PROTOCOL_LABEL = "protocol_label"
         const val EXTRA_ADMIN_ACCESS = "admin_access"
 
         const val ACTION_ENGINE_LOG =
@@ -99,6 +101,11 @@ class FrankVpnService : VpnService() {
     private var trafficInstance: Instance? = null
     private var trafficBaseUpload = 0L
     private var trafficBaseDownload = 0L
+    private var activeZivpnServerId: String? = null
+    @Volatile private var activeProtocolLabel: String? = null
+    private var zivpnTrafficSessionId: String? = null
+    private var lastZivpnTrafficReportAt = 0L
+    private val zivpnTrafficReportExecutor = Executors.newSingleThreadExecutor()
     @Volatile
     private var trafficMonitoring = false
 
@@ -149,6 +156,8 @@ class FrankVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
 
+                activeZivpnServerId = intent.getStringExtra(EXTRA_ZIVPN_SERVER_ID)?.takeIf { it.matches(Regex("[0-9a-fA-F-]{36}")) }
+                activeProtocolLabel = intent.getStringExtra(EXTRA_PROTOCOL_LABEL)?.takeIf { it.isNotBlank() }
                 val requestedExpiry = intent.getLongExtra(EXTRA_CONFIG_EXPIRES_AT, 0L)
                 if (requestedExpiry > 0L &&
                     System.currentTimeMillis() / 1000L >= requestedExpiry
@@ -392,7 +401,7 @@ class FrankVpnService : VpnService() {
             "http" -> "HTTP"
             "wireguard" -> "WireGuard"
             "ssh" -> "SSH"
-            "hysteria", "hysteria2" -> "Hysteria"
+            "hysteria", "hysteria2" -> if (activeProtocolLabel == "ZIVUDP") "ZIVUDP" else "Hysteria"
             "tuic" -> "TUIC"
             "direct" -> "Direct"
             else -> protocolType.uppercase().ifBlank { "Inconnu" }
@@ -410,6 +419,8 @@ class FrankVpnService : VpnService() {
         trafficBaseDownload = prefs.getLong(PREF_TOTAL_DOWNLOAD, 0L).coerceAtLeast(0L)
         trafficInstance = engine
         trafficMonitoring = true
+        zivpnTrafficSessionId = if (activeZivpnServerId != null) java.util.UUID.randomUUID().toString() else null
+        lastZivpnTrafficReportAt = 0L
         trafficHandler.removeCallbacks(trafficPoll)
         Log.i(TAG, "Compteurs de trafic VPN activés")
         collectTrafficStats()
@@ -431,6 +442,7 @@ class FrankVpnService : VpnService() {
                 broadcastTrafficStats(uploadTotal, downloadTotal,
                     snapshot.getUplink().coerceAtLeast(0L),
                     snapshot.getDownlink().coerceAtLeast(0L), true, true)
+                reportZivpnTrafficIfDue(snapshot.getUplinkTotal(), snapshot.getDownlinkTotal(), false)
             } else {
                 broadcastTrafficStats(trafficBaseUpload, trafficBaseDownload, 0L, 0L, false, true)
             }
@@ -440,6 +452,22 @@ class FrankVpnService : VpnService() {
         }
 
         if (trafficMonitoring) trafficHandler.postDelayed(trafficPoll, 1000L)
+    }
+
+
+    private fun reportZivpnTrafficIfDue(uploadBytes: Long, downloadBytes: Long, force: Boolean) {
+        val serverId = activeZivpnServerId ?: return
+        val sessionId = zivpnTrafficSessionId ?: return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastZivpnTrafficReportAt < 15000L) return
+        lastZivpnTrafficReportAt = now
+        val prefs = getSharedPreferences("xxx_zivpn_traffic_identity", MODE_PRIVATE)
+        val deviceId = prefs.getString("device_id", null) ?: java.util.UUID.randomUUID().toString().also {
+            check(prefs.edit().putString("device_id", it).commit())
+        }
+        zivpnTrafficReportExecutor.execute {
+            ClientAuthManager.reportZivpnTraffic(applicationContext, serverId, deviceId, sessionId, uploadBytes.coerceAtLeast(0L), downloadBytes.coerceAtLeast(0L))
+        }
     }
 
     private fun broadcastTrafficStats(
@@ -471,6 +499,7 @@ class FrankVpnService : VpnService() {
             try {
                 val snapshot = engine.status()
                 if (snapshot.getTrafficAvailable()) {
+                    reportZivpnTrafficIfDue(snapshot.getUplinkTotal(), snapshot.getDownlinkTotal(), true)
                     val uploadTotal = (trafficBaseUpload + snapshot.getUplinkTotal()).coerceAtLeast(0L)
                     val downloadTotal = (trafficBaseDownload + snapshot.getDownlinkTotal()).coerceAtLeast(0L)
                     getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE).edit()
@@ -488,6 +517,9 @@ class FrankVpnService : VpnService() {
 
         trafficMonitoring = false
         trafficInstance = null
+        zivpnTrafficSessionId = null
+        activeZivpnServerId = null
+        activeProtocolLabel = null
         val prefs = getSharedPreferences(TRAFFIC_PREFS, MODE_PRIVATE)
         broadcastTrafficStats(
             prefs.getLong(PREF_TOTAL_UPLOAD, trafficBaseUpload),
@@ -574,8 +606,11 @@ class FrankVpnService : VpnService() {
             "Type de protocole absent"
         }
 
-        require(proxy.has("server") && proxy.has("server_port")) {
-            "Adresse ou port du serveur absent"
+        val hasSinglePort = proxy.optInt("server_port", 0) in 1..65535
+        val serverPorts = proxy.optJSONArray("server_ports")
+        val hasPortRange = serverPorts != null && serverPorts.length() > 0
+        require(proxy.has("server") && (hasSinglePort || hasPortRange)) {
+            "Adresse ou port/plage UDP du serveur absent"
         }
 
         proxy.put("tag", "proxy")
@@ -897,6 +932,7 @@ class FrankVpnService : VpnService() {
         ClientPresenceHeartbeat.stop()
         stopTunnel()
         authExecutor.shutdownNow()
+        zivpnTrafficReportExecutor.shutdown()
         trafficThread.quitSafely()
         super.onDestroy()
     }

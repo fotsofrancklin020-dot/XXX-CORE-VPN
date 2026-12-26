@@ -704,9 +704,10 @@
         </form>
         <div id="zivpnServersMessage" class="notice" role="status"></div>
         <div id="zivpnKeyStatus" class="notice" role="status" aria-live="polite">État de la clé de chiffrement : non vérifié.</div>
+        <p class="muted">Les volumes affichés proviennent uniquement des rapports des clients XXX-CORE VPN authentifiés. Le trafic global Depwise et celui des autres utilisateurs du fournisseur ne sont pas disponibles ici.</p>
         <div class="tablewrap"><table>
-          <thead><tr><th>Serveur / Pays</th><th>Adresse</th><th>Ports UDP</th><th>Accès</th><th>État</th><th>Expiration</th><th>Actions</th></tr></thead>
-          <tbody id="zivpnServersBody"><tr><td colspan="7" class="empty">Chargement des serveurs UDP…</td></tr></tbody>
+          <thead><tr><th>Serveur / Pays</th><th>Adresse</th><th>Ports UDP</th><th>Accès</th><th>État</th><th>Expiration</th><th>Trafic XXX-CORE VPN</th><th>Actions</th></tr></thead>
+          <tbody id="zivpnServersBody"><tr><td colspan="8" class="empty">Chargement des serveurs UDP…</td></tr></tbody>
         </table></div>
       </section>
 
@@ -1886,7 +1887,7 @@
         if (!result.servers || result.servers.length === 0) {
           const row = document.createElement("tr");
           const cell = zivpnInfoCell(row, "Aucun serveur UDP enregistré.");
-          cell.colSpan = 7; cell.className = "empty"; body.append(row); return;
+          cell.colSpan = 8; cell.className = "empty"; body.append(row); return;
         }
         for (const server of result.servers) {
           const row = document.createElement("tr");
@@ -1896,6 +1897,18 @@
           const status = zivpnInfoCell(row, server.effective_status);
           status.className = "status" + (server.effective_status === "active" ? "" : " off");
           zivpnInfoCell(row, formatDate(server.expires_at));
+          const trafficCell = document.createElement("td");
+          if (server.upload_bytes == null || server.download_bytes == null) {
+            trafficCell.textContent = "En attente de mesures";
+          } else {
+            const totalTraffic = Number(server.upload_bytes) + Number(server.download_bytes);
+            trafficCell.textContent = "Total : " + formatBytes(totalTraffic) +
+              " · ↑ " + formatBytes(server.upload_bytes) +
+              " · ↓ " + formatBytes(server.download_bytes) +
+              " · relevé : " + formatDate(server.last_metrics_at);
+          }
+          trafficCell.title = "Données déclarées par les clients XXX-CORE VPN authentifiés uniquement. Ce n'est pas le trafic global du fournisseur.";
+          row.append(trafficCell);
           const actions = document.createElement("td");
           const wrap = document.createElement("div"); wrap.className = "request-actions";
           const edit = document.createElement("button"); edit.type = "button"; edit.className = "secondary";
@@ -1912,7 +1925,7 @@
         }
       } catch (error) {
         const row = document.createElement("tr"); const cell = zivpnInfoCell(row, "Erreur : " + error.message);
-        cell.colSpan = 7; body.append(row);
+        cell.colSpan = 8; body.append(row);
       }
     }
 

@@ -7,6 +7,7 @@ on:
       - feature/zivpn-d1-sync-api
       - feature/zivudp-servers-flags-app-version
       - feature/zivudp-public-free-access
+      - feature/zivudp-client-traffic-reporting
   pull_request:
     branches:
       - main

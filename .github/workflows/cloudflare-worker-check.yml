@@ -7,6 +7,7 @@ on:
       - feature/zivudp-servers-flags-app-version
       - feature/zivudp-public-free-access
       - feature/zivudp-live-server-monitoring
+      - feature/zivudp-client-traffic-reporting
     paths:
       - "index.ts"
       - "tests/**"
@@ -57,7 +58,9 @@ jobs:
           sqlite3 "$db_file" < migrations/0010_zivudp_display_and_app_version.sql
           sqlite3 "$db_file" < migrations/0011_zivudp_access_level.sql
           sqlite3 "$db_file" < migrations/0012_zivudp_live_monitoring.sql
+          sqlite3 "$db_file" < migrations/0013_zivudp_client_traffic.sql
           sqlite3 "$db_file" "SELECT id, provider, host, udp_port, udp_port_range, udp_password_ciphertext, country_code, country_name, display_name, access_level, enabled_time_seconds, enabled_since, total_connections, upload_bytes, download_bytes, active_users, last_metrics_at, health_status, expires_at FROM zivpn_servers LIMIT 0;"
+          sqlite3 "$db_file" "SELECT server_id, device_id, session_id, upload_bytes, download_bytes, last_seen_at FROM zivpn_traffic_sessions LIMIT 0;"
           sqlite3 "$db_file" "SELECT setting_key, setting_value FROM app_display_settings LIMIT 0;"
 
       - name: Validate Worker without deploying
