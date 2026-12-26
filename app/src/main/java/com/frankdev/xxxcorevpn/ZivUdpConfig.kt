@@ -116,9 +116,6 @@ data class ZivUdpConfig(
                 PortRange(first, last)
             }
             require(parsed.isNotEmpty()) { "ZIVUDP: aucun port valide" }
-            require(parsed.sumOf { it.count } <= 14000) {
-                "ZIVUDP: plage trop large (maximum 14000 ports)"
-            }
             val sorted = parsed.sortedBy { it.first }
             for (index in 1 until sorted.size) {
                 require(sorted[index].first > sorted[index - 1].last) {
