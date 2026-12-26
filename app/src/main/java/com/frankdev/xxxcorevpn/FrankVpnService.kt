@@ -602,8 +602,11 @@ class FrankVpnService : VpnService() {
             "Type de protocole absent"
         }
 
-        require(proxy.has("server") && proxy.has("server_port")) {
-            "Adresse ou port du serveur absent"
+        val hasSinglePort = proxy.optInt("server_port", 0) in 1..65535
+        val serverPorts = proxy.optJSONArray("server_ports")
+        val hasPortRange = serverPorts != null && serverPorts.length() > 0
+        require(proxy.has("server") && (hasSinglePort || hasPortRange)) {
+            "Adresse ou port/plage UDP du serveur absent"
         }
 
         proxy.put("tag", "proxy")
