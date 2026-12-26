@@ -44,6 +44,7 @@ class FrankVpnService : VpnService() {
         const val EXTRA_ZIVPN_SERVER_ID = "zivpn_server_id"
         const val EXTRA_PROTOCOL_LABEL = "protocol_label"
         const val EXTRA_ADMIN_ACCESS = "admin_access"
+        const val EXTRA_MANUAL_ACCESS = "manual_access"
 
         const val ACTION_ENGINE_LOG =
             "com.frankdev.xxxcorevpn.ENGINE_LOG"
@@ -176,6 +177,7 @@ class FrankVpnService : VpnService() {
                         .getBoolean("free_mode", false)
                 )
                 val adminMode = intent.getBooleanExtra(EXTRA_ADMIN_ACCESS, false)
+                val manualMode = intent.getBooleanExtra(EXTRA_MANUAL_ACCESS, false)
                 val profileName = intent.getStringExtra(EXTRA_PROFILE_NAME) ?: "Custom Profile"
 
                 if (freeMode && !adminMode) {
@@ -183,6 +185,19 @@ class FrankVpnService : VpnService() {
                     showForegroundNotification("Connexion VPN · FREE")
                     try {
                         startTunnel(outboundJson, true, profileName)
+                    } catch (error: Throwable) {
+                        handleConnectionFailure(error, startId)
+                    }
+                    return START_NOT_STICKY
+                }
+
+                if (manualMode && !adminMode) {
+                    // Manual ZIVUDP credentials are supplied locally by the user. This bypass
+                    // is isolated from catalogue FREE telemetry and paid-client sessions.
+                    Log.i(TAG, "Profil ZIVUDP manuel : accès local, sans session client")
+                    showForegroundNotification("Connexion VPN · ZIVUDP manuel")
+                    try {
+                        startTunnel(outboundJson, false, profileName, "MANUAL")
                     } catch (error: Throwable) {
                         handleConnectionFailure(error, startId)
                     }
@@ -344,9 +359,8 @@ class FrankVpnService : VpnService() {
                 if (isFreeAccess) {
                     activeFreeVpnSession = true
                     FreeVpnTelemetry.start(this, activeOutbound.toString(), profileName)
-                } else if (accessModeOverride == "ADMIN") {
-                    // ADMIN sessions are validated by AdminAuthManager before the tunnel starts.
-                    // Never run the paid-client heartbeat for an administrator session.
+                } else if (accessModeOverride == "ADMIN" || accessModeOverride == "MANUAL") {
+                    // ADMIN and manual ZIVUDP profiles do not use paid-client presence sessions.
                     activeFreeVpnSession = false
                     ClientPresenceHeartbeat.stop()
                 } else {
